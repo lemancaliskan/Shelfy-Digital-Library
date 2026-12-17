@@ -37,6 +37,8 @@ def stylesheet(theme):
     p = PALETTES[theme]
     fg = '#FFFFFF'
     arrow = (ROOT / 'assets' / ('chevron_dark.svg' if theme == 'Dark' else 'chevron_light.svg')).as_posix()
+    up = (ROOT / 'assets' / f'toggle_up_{theme.lower()}.svg').as_posix()
+    down = (ROOT / 'assets' / f'toggle_down_{theme.lower()}.svg').as_posix()
     check = (ROOT / 'assets' / 'check.svg').as_posix()
     return f'''
     QWidget {{ color:{p['text']}; font-family:"Segoe UI", "Noto Sans", sans-serif; font-size:13px; }}
@@ -102,6 +104,24 @@ def stylesheet(theme):
     QPushButton#collectionToggle {{ border:1px solid transparent; background:transparent; min-height:0; border-radius:6px; text-align:left; padding:0 5px; color:{p['muted']}; font-size:11px; font-weight:600; }}
     QPushButton#prefButton:hover {{ background:{p['soft']}; }}
     QLabel#footerBrand {{ color:{p['accent']}; font-size:13px; font-weight:600; padding:0; }}
+    QProgressBar#readingProgress {{ background:{p['border']}; border:0; border-radius:3px; }}
+    QProgressBar#readingProgress::chunk {{ background:{p['accent']}; border-radius:3px; }}
+    QSpinBox {{ background:{p['surface']}; color:{p['text']}; border:1px solid {p['border']}; border-radius:8px; padding:5px 26px 5px 8px; min-height:22px; }}
+    QSpinBox#plainSpin {{ padding:5px 8px; }}
+    QSpinBox:focus {{ border:1px solid {p['accent']}; }}
+    QSpinBox::up-button {{ subcontrol-origin:border; subcontrol-position:top right; width:24px; border:0; border-top-right-radius:7px; background:transparent; }}
+    QSpinBox::down-button {{ subcontrol-origin:border; subcontrol-position:bottom right; width:24px; border:0; border-bottom-right-radius:7px; background:transparent; }}
+    QSpinBox::up-button:hover, QSpinBox::down-button:hover {{ background:{p['soft']}; }}
+    QSpinBox::up-arrow {{ image:url("{up}"); width:14px; height:14px; }}
+    QSpinBox::down-arrow {{ image:url("{down}"); width:14px; height:14px; }}
+    QSpinBox::up-button:disabled, QSpinBox::down-button:disabled {{ background:transparent; }}
+    QLineEdit#readingDate {{ padding:6px 7px; border-radius:8px; }}
+    QCalendarWidget#readingCalendar QWidget {{ alternate-background-color:{p['surface']}; }}
+    QCalendarWidget#readingCalendar QWidget#qt_calendar_navigationbar {{ background:{p['soft']}; border-radius:7px; }}
+    QCalendarWidget#readingCalendar QToolButton {{ color:{p['text']}; background:transparent; border:0; border-radius:5px; padding:5px; }}
+    QCalendarWidget#readingCalendar QSpinBox {{ padding:2px 24px 2px 5px; min-height:16px; }}
+    QCalendarWidget#readingCalendar QToolButton:hover {{ background:{p['border']}; }}
+    QCalendarWidget#readingCalendar QAbstractItemView {{ background:{p['surface']}; color:{p['text']}; selection-background-color:{p['accent']}; selection-color:#FFFFFF; border:0; outline:0; }}
     QLabel#version {{ color:{p['muted']}; font-size:11px; font-weight:400; padding:0; }}
     QLabel#dialogTitle {{ font-size:21px; font-weight:700; }}
     QPushButton#viewToggle {{ min-height:0; padding:0; background:transparent; border:1px solid transparent; border-radius:6px; }}

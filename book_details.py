@@ -7,6 +7,7 @@ from modern_ui import tx, text, label, button, combo, set_combo, themed_scroll, 
 from book_card import cover_pixmap
 from library_features import rating_of
 from rating_stars import StarRating
+from reading_ui import ReadingEditor
 
 
 class JournalEditor(QWidget):
@@ -142,6 +143,7 @@ class BookDetails(QDialog):
         hero.addLayout(info, 1)
         layout.addLayout(hero)
         tabs = QTabWidget()
+        self.tabs = tabs
         tabs.setObjectName('detailTabs')
         tabs.setDocumentMode(True)
         tabs.tabBar().setExpanding(False)
@@ -179,6 +181,10 @@ class BookDetails(QDialog):
             widget.setMinimumHeight(82)
             body.addWidget(widget, 1)
         tabs.addTab(scroll, tx('Genel bakış', 'Overview'))
+        self.reading_editor = ReadingEditor(self, book, self.status)
+        reading_scroll = QScrollArea()
+        themed_scroll(reading_scroll, self.reading_editor)
+        self.reading_tab_index = tabs.addTab(reading_scroll, tx('Okuma', 'Reading'))
         self.notes = JournalEditor(self, book.get('notes'))
         self.quotes = JournalEditor(self, book.get('quotes'), True)
         tabs.addTab(self.notes, tx('Notlar', 'Notes'))
@@ -194,7 +200,7 @@ class BookDetails(QDialog):
         self.initial = self.payload()
 
     def payload(self):
-        return {'reading_status': self.status.currentData(), 'rating': self.rating.value(), 'summary': self.summary.toPlainText(), 'review': self.review.toPlainText(), 'notes': deepcopy(self.notes.entries), 'quotes': deepcopy(self.quotes.entries)}
+        return {'reading_status': self.status.currentData(), 'rating': self.rating.value(), 'summary': self.summary.toPlainText(), 'review': self.review.toPlainText(), 'notes': deepcopy(self.notes.entries), 'quotes': deepcopy(self.quotes.entries), 'reading_update': self.reading_editor.payload()}
 
     def can_leave(self):
         return self.payload() == self.initial or confirm_delete(self, tx('Kaydedilmemiş değişiklikler', 'Unsaved changes'), tx('Değişiklikleri kaydetmeden çıkılsın mı?', 'Leave without saving changes?'), tx('Vazgeç', 'Discard changes'))

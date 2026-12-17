@@ -2,8 +2,8 @@
 import re
 import unicodedata
 
-APP_VERSION = '3.2.1'
-SCHEMA_VERSION = 2
+APP_VERSION = '3.3.2'
+SCHEMA_VERSION = 3
 
 
 def canonical(value):
