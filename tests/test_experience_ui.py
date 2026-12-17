@@ -71,3 +71,46 @@ class ExperienceUI(TestCase):
                     finally:
                         window.close()
                         app.processEvents()
+
+    def test_dismissed_notification_persists_and_keeps_recovery(self):
+        with mock.patch.dict(os.environ, {'QT_QPA_PLATFORM': 'offscreen'}):
+            from PySide6.QtCore import QSettings
+            from PySide6.QtWidgets import QApplication
+            from shelfy_app import App
+            app = QApplication.instance() or QApplication([])
+            with TemporaryDirectory() as folder:
+                settings = QSettings(str(Path(folder) / 'settings.ini'), QSettings.Format.IniFormat)
+                with mock.patch('data_manager.get_base_path', return_value=folder), mock.patch('shelfy_app.QSettings', return_value=settings):
+                    window = App()
+                    try:
+                        for title in ('First', 'Second'):
+                            window.db.add_book(title, 'Author', '', None, '', 'Novel', '', 'EN', True, 'unread')
+                        a, b = [book['id'] for book in window.db.get_all_books()]
+                        window.db.delete_book(a)
+                        window.refresh()
+                        self.assertFalse(window.undo_panel.isHidden())
+                        window.undo_close.click()
+                        self.assertTrue(window.undo_panel.isHidden())
+                        self.assertFalse(window.undo_reopen.isHidden())
+                        self.assertEqual(window.db.deleted_count(), 1)
+                        window.select_scope('read')
+                        window.toggle_theme()
+                        window.toggle_language()
+                        self.assertTrue(window.undo_panel.isHidden())
+                        window.close()
+                        window = App()
+                        self.assertTrue(window.undo_panel.isHidden())
+                        window.undo_reopen.click()
+                        self.assertFalse(window.undo_panel.isHidden())
+                        window.undo_close.click()
+                        window.db.delete_book(b)
+                        window.refresh()
+                        self.assertFalse(window.undo_panel.isHidden())
+                        window.undo_delete()
+                        window.undo_delete()
+                        self.assertEqual(len(window.db.get_all_books()), 2)
+                        self.assertTrue(window.undo_panel.isHidden())
+                        self.assertTrue(window.undo_reopen.isHidden())
+                    finally:
+                        window.close()
+                        app.processEvents()

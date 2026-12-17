@@ -1,10 +1,12 @@
 """Local JSON persistence, cover storage and library queries."""
+import hashlib
 import json
 import os
 import uuid
 import shutil
 import sys
 import tempfile
+from reading_features import apply_reading, reading_of
 from library_features import APP_VERSION, SCHEMA_VERSION, canonical, smart_matches, validate_rules
 
 
@@ -96,6 +98,11 @@ class JSONManager:
         for batch in data.get('deleted_batches', []):
             if not isinstance(batch, list) or any(not isinstance(item, dict) or not isinstance(item.get('book'), dict) or type(item.get('index')) is not int for item in batch):
                 raise ValueError('Invalid deleted book history.')
+        for book in data['books']:
+            reading_of(book)
+        if not isinstance(data.get('reading_goals', {}), dict):
+            raise ValueError('Invalid reading goals.')
+        data.setdefault('reading_goals', {})
         data.setdefault('custom_lists', [])
         data.setdefault('smart_collections', [])
         data.setdefault('deleted_batches', [])
@@ -114,7 +121,7 @@ class JSONManager:
             if os.path.exists(self.db_path):
                 previous = self._load_data()
                 if previous.get('schema_version', 1) < SCHEMA_VERSION:
-                    migration_backup = self.db_path + '.pre-3.2.bak'
+                    migration_backup = self.db_path + ('.pre-3.2.bak' if previous.get('schema_version', 1) == 1 else '.pre-3.3.bak')
                     if not os.path.exists(migration_backup):
                         shutil.copy2(self.db_path, migration_backup)
                 shutil.copy2(self.db_path, self.db_path + '.bak')
@@ -167,6 +174,9 @@ class JSONManager:
         for key in ('rating', 'summary', 'review', 'notes', 'quotes'):
             if key in details:
                 new_book[key] = details[key]
+        # Cataloguing an already-read book does not establish its completion date.
+        if details.get('reading_update') is not None:
+            new_book.update(apply_reading(new_book, {'reading_status': reading_status, 'reading_update': details['reading_update']}))
         data["books"].append(new_book)
         self._save_data(data)
         return True
@@ -185,9 +195,17 @@ class JSONManager:
         self._save_data(data)
         return True
 
-    def deleted_count(self):
+    def last_deletion(self):
+        """Identify the latest undo batch without changing the library."""
         batches = self._load_data()['deleted_batches']
-        return len(batches[-1]) if batches else 0
+        if not batches or not batches[-1]:
+            return 0, ''
+        ids = [item['book'].get('id') for item in batches[-1]]
+        token = hashlib.sha256(json.dumps([len(batches), ids], ensure_ascii=False).encode('utf-8')).hexdigest()
+        return len(ids), token
+
+    def deleted_count(self):
+        return self.last_deletion()[0]
 
     def undo_delete(self):
         data = self._load_data()
@@ -221,7 +239,7 @@ class JSONManager:
                 continue
             changed = True
             if status is not None:
-                book['reading_status'] = status
+                book.update(apply_reading(book, {'reading_status': status}))
             if favorite is not None:
                 book['is_favorite'] = bool(favorite)
                 book['lists'] = [name for name in book.get('lists', []) if name != 'Favorilerim']
@@ -263,6 +281,10 @@ class JSONManager:
         data = self._load_data()
         for i, book in enumerate(data['books']):
             if book['id'] == book_id:
+                updated_data = dict(updated_data)
+                reading_changes = apply_reading(book, updated_data)
+                updated_data.pop('reading_update', None)
+                updated_data.update(reading_changes)
                 if 'cover' in updated_data:
                     new_cover = updated_data.get('cover')
 
@@ -357,6 +379,21 @@ class JSONManager:
         finally:
             if os.path.exists(tmp):
                 os.remove(tmp)
+
+    def get_reading_goals(self):
+        return self._load_data()['reading_goals']
+
+    def save_reading_goal(self, period, target):
+        import re
+        if not re.fullmatch(r'\d{4}(?:-(?:0[1-9]|1[0-2]))?', period) or type(target) is not int or not 0 <= target <= 100000:
+            raise ValueError('Invalid reading goal.')
+        data = self._load_data()
+        if target:
+            data['reading_goals'][period] = target
+        else:
+            data['reading_goals'].pop(period, None)
+        self._save_data(data)
+        return True
 
     def get_all_books(self):
         data = self._load_data()

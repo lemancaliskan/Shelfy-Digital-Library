@@ -6,7 +6,8 @@ from PySide6.QtWidgets import QApplication, QMainWindow, QWidget, QVBoxLayout, Q
 from data_manager import JSONManager, filter_books, is_favorite, normalize
 from theme import ROOT, stylesheet, apply_palette
 from modern_ui import tx, text, label, button, combo, set_combo, ui_icon, with_icon, themed_scroll, divider, dialog_footer, confirm_delete, localized_notice
-from book_card import BookCard, cover_pixmap, SLOT_WIDTH, GRID_GAP
+from book_card import BookCard, cover_pixmap, GRID_GAP
+from reading_ui import ReadingInsights, CardPreferences, CARD_SIZES, CARD_MODES
 from book_dialog import BookDialog
 from library_view import build_sidebar, build_main_area
 from translations import set_language, get_language
@@ -29,6 +30,10 @@ class App(QMainWindow):
         set_language(lang if lang in ('TR', 'EN') else 'TR')
         self.view = self.settings.value('view', 'grid')
         self.view = self.view if self.view in ('grid', 'table') else 'grid'
+        self.card_size = self.settings.value('card_size', 'medium')
+        self.card_size = self.card_size if self.card_size in CARD_SIZES else 'medium'
+        self.card_mode = self.settings.value('card_mode', 'standard')
+        self.card_mode = self.card_mode if self.card_mode in CARD_MODES else 'standard'
         self.collections_expanded = str(self.settings.value('collections_expanded', 'false')).lower() in ('1', 'true', 'yes')
         self.db = JSONManager()
         self.db._load_data()
@@ -68,7 +73,7 @@ class App(QMainWindow):
         self._shell.setObjectName('canvas')
         self.setCentralWidget(self._shell)
         self._build_ui()
-        for key, callback in [('Ctrl+N', self.add_book), ('Ctrl+F', lambda: self.search.setFocus()), ('Ctrl+L', self.create_list), ('Escape', self.clear_filters)]:
+        for key, callback in [('Ctrl+N', self.add_book), ('Ctrl+F', self.focus_search), ('Ctrl+L', self.create_list), ('Escape', self.clear_filters)]:
             sc = QShortcut(QKeySequence(key), self)
             sc.setContext(Qt.ShortcutContext.WindowShortcut)
             sc.activated.connect(callback)
@@ -123,7 +128,12 @@ class App(QMainWindow):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         layout.addWidget(build_sidebar(self))
-        layout.addWidget(build_main_area(self), 1)
+        self.content_pages = QStackedWidget(root)
+        self.library_page = build_main_area(self)
+        self.insights_page = ReadingInsights(self)
+        self.content_pages.addWidget(self.library_page)
+        self.content_pages.addWidget(self.insights_page)
+        layout.addWidget(self.content_pages, 1)
         self._shell.addWidget(root)
         self._shell.setCurrentWidget(root)
         self.cards = []
@@ -214,6 +224,13 @@ class App(QMainWindow):
         self.clear_filters()
 
     def select_scope(self, key, name=''):
+        returning = self.content_pages.currentWidget() is self.insights_page
+        self.content_pages.setCurrentWidget(self.library_page)
+        self.insights_btn.setChecked(False)
+        if returning and self.scope == (key, name):
+            self.refresh(reuse_cards=True)
+            self.resize_timer.start()
+            return
         self.selected_ids.clear()
         self.scope = (key, name)
         self.filters['status'] = ''
@@ -305,12 +322,21 @@ class App(QMainWindow):
             self.lang_btn.setText('EN' if get_language() == 'TR' else 'TR')
             self.lang_btn.setAccessibleName(tx('English arayüz', 'Türkçe interface'))
             self.update_footer()
+            self.insights_btn.setText(tx('Okuma istatistikleri', 'Reading insights'))
+            icon(self.insights_btn, 'insights')
+            self.card_prefs_btn.setText(tx('Kart görünümü', 'Card appearance'))
+            icon(self.card_prefs_btn, 'appearance')
             self.select_btn.setText(tx('Seç', 'Select'))
             self.smart_edit.setText(tx('Kurallar', 'Rules'))
             self.select_page_btn.setText(tx('Bu sayfayı seç', 'Select page'))
             self.bulk_edit_btn.setText(tx('Düzenle', 'Edit'))
             self.bulk_delete_btn.setText(tx('Sil', 'Delete'))
             self.undo_btn.setText(tx('Geri al', 'Undo'))
+            icon(self.undo_close, 'close')
+            tip(self.undo_close, tx('Bildirimi kapat', 'Dismiss notification'))
+            icon(self.undo_reopen, 'undo')
+            tip(self.undo_reopen, tx('Son silme bildirimini göster', 'Show last deletion'))
+            self.insights_page.update_preferences()
             self.rebuild_lists()
             self.add_btn.setText(text('add_book'))
             icon(self.add_btn, 'plus', True)
@@ -359,6 +385,34 @@ class App(QMainWindow):
             self.setUpdatesEnabled(was_enabled)
             QToolTip.hideText()
         self.resize_timer.start()
+
+    def open_insights(self):
+        self.content_pages.setCurrentWidget(self.insights_page)
+        self.update_navigation()
+        self.insights_page.refresh()
+
+    def focus_search(self):
+        self.content_pages.setCurrentWidget(self.library_page)
+        self.update_navigation()
+        self.search.setFocus()
+        self.resize_timer.start()
+
+    def update_navigation(self):
+        showing_library = self.content_pages.currentWidget() is self.library_page
+        self.insights_btn.setChecked(not showing_library)
+        for key, nav in self.nav.items():
+            nav.setChecked(showing_library and key == self.scope)
+
+    def open_card_preferences(self):
+        CardPreferences(self).exec()
+
+    def set_card_preferences(self, size, mode):
+        if size not in CARD_SIZES or mode not in CARD_MODES:
+            return
+        self.card_size, self.card_mode = size, mode
+        self.settings.setValue('card_size', size)
+        self.settings.setValue('card_mode', mode)
+        self.refresh()
 
     def set_view(self, view):
         self.view = view
@@ -420,8 +474,9 @@ class App(QMainWindow):
         self.heading.setText(name if key in ('list', 'smart') else {'all': tx('Kütüphanem', 'My library'), 'favorites': tx('Favoriler', 'Favorites'), 'borrowed': text('borrowed'), 'read': text('read'), 'unread': text('unread'), 'in_progress': text('in_progress')}[key])
         self.list_delete.setVisible(key in ('list', 'smart'))
         self.smart_edit.setVisible(key == 'smart')
-        for k, b in self.nav.items():
-            b.setChecked(k == self.scope)
+        self.update_navigation()
+        if self.content_pages.currentWidget() is self.insights_page:
+            self.insights_page.refresh()
         self.results = filter_books(
             books, scope=self.scope, query=self.query,
             filters=self.filters, sort_by=self.sort, smart_rules=smart.get(name) if key == 'smart' else None,
@@ -472,7 +527,8 @@ class App(QMainWindow):
                 self.book_menu,
                 parent=self.grid_body,
                 selection_callback=self.set_selected if self.selecting else None,
-                selected=b['id'] in self.selected_ids
+                selected=b['id'] in self.selected_ids,
+                mode=self.card_mode
             ) for b in self.shown]
             self.columns = 0
             self.reflow()
@@ -533,8 +589,9 @@ class App(QMainWindow):
         if not hasattr(self, 'grid') or not self.cards or self.view != 'grid':
             return
         available = self.scroll.viewport().width()
-        cols = max(1, (available+GRID_GAP) // (SLOT_WIDTH+GRID_GAP))
-        width = max(150, min(205, (available-GRID_GAP*(cols-1)) // cols-16))
+        target = CARD_SIZES[self.card_size]
+        cols = max(1, (available+GRID_GAP) // (target+16+GRID_GAP))
+        width = max(target-20, min(target+25, (available-GRID_GAP*(cols-1)) // cols-16))
         if cols == self.columns and width == self.card_width:
             return
         self.columns = cols
@@ -632,6 +689,7 @@ class App(QMainWindow):
     def book_menu(self, b, pos):
         m = QMenu(self)
         m.addAction(tx('Detaylar', 'Details'), lambda: self.open_book(b))
+        m.addAction(tx('Okuma ilerlemesi', 'Reading progress'), lambda: self.open_reading(b))
         m.addAction(text('edit_book'), lambda: BookDialog(self, b).exec())
         m.addAction(self.favorite_action_text(b), lambda: self.favorite(b))
         m.addAction(text('manage_lists'), lambda: self.manage_lists(b))
@@ -640,6 +698,11 @@ class App(QMainWindow):
 
     def open_book(self, book):
         BookDetails(self, book).exec()
+
+    def open_reading(self, book):
+        dialog = BookDetails(self, book)
+        dialog.tabs.setCurrentIndex(dialog.reading_tab_index)
+        dialog.exec()
 
     def toggle_selection(self, checked=False):
         self.selecting = bool(checked)
@@ -693,15 +756,31 @@ class App(QMainWindow):
         count = len(self.selected_ids)
         if count and confirm_delete(self, text('delete_confirm'), tx(f'{count} kitap silinsin mi? Geri alabilirsin.', f'Delete {count} books? You can undo this.'), tx('Sil', 'Delete')):
             if self.operation(lambda: self.db.delete_books(self.selected_ids)):
+                self.settings.remove('dismissed_deletion')
                 self.finish_selection()
 
     def update_undo(self):
-        count = self.db.deleted_count()
+        count, token = self.db.last_deletion()
+        dismissed = bool(count) and self.settings.value('dismissed_deletion', '') == token
         self.undo_label.setText(tx(f'Son silme: {count} kitap', f'Last deletion: {count} book(s)'))
-        self.undo_panel.setVisible(bool(count))
+        self.undo_panel.setVisible(bool(count) and not dismissed)
+        self.undo_reopen.setVisible(dismissed)
+
+    def dismiss_undo(self):
+        count, token = self.db.last_deletion()
+        if count:
+            self.settings.setValue('dismissed_deletion', token)
+            self.settings.sync()
+        self.update_undo()
+
+    def show_undo(self):
+        self.settings.remove('dismissed_deletion')
+        self.settings.sync()
+        self.update_undo()
 
     def undo_delete(self):
         if self.operation(self.db.undo_delete):
+            self.settings.remove('dismissed_deletion')
             self.rebuild_lists()
             self.refresh()
             self.statusBar().showMessage(tx('Kitaplar geri yüklendi.', 'Books restored.'), 3000)
@@ -854,6 +933,7 @@ class App(QMainWindow):
             tx('Kitabı sil', 'Delete book')
         ):
             if self.operation(lambda: self.db.delete_book(book['id'])):
+                self.settings.remove('dismissed_deletion')
                 if dlg is not None:
                     dlg.accept()
                 self.refresh()

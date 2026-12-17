@@ -29,7 +29,7 @@ class ExperienceTests(TestCase):
         self.db.update_book('old', {'rating': 5})
         self.db.update_book('old', {'review': 'test'})
         current = json.loads(path.read_text())
-        self.assertEqual(current['schema_version'], 2)
+        self.assertEqual(current['schema_version'], 3)
         self.assertEqual(current['extra'], 42)
         self.assertEqual(current['books'][0]['custom'], {'keep': True})
         self.assertEqual(json.loads(Path(str(path)+'.pre-3.2.bak').read_text()), legacy)
@@ -73,6 +73,22 @@ class ExperienceTests(TestCase):
         self.assertEqual([x['id'] for x in self.db.get_all_books()], [b])
         self.db.undo_delete()
         self.assertEqual([x['id'] for x in self.db.get_all_books()], [a, b])
+
+    def test_last_deletion_identity_is_stable_and_distinguishes_batches(self):
+        a, b = self.add('A'), self.add('B')
+        self.assertEqual(self.db.last_deletion(), (0, ''))
+        self.db.delete_book(a)
+        first = self.db.last_deletion()
+        self.assertEqual(first[0], 1)
+        self.assertEqual(JSONManager().last_deletion(), first)
+        self.db.update_book(b, {'rating': 4})
+        self.assertEqual(self.db.last_deletion(), first)
+        self.db.delete_book(b)
+        self.assertNotEqual(self.db.last_deletion()[1], first[1])
+        self.db.undo_delete()
+        self.assertEqual(self.db.last_deletion(), first)
+        self.db.undo_delete()
+        self.assertEqual(self.db.last_deletion(), (0, ''))
 
     def test_undo_recreates_collection(self):
         a = self.add('A')

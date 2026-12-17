@@ -9,9 +9,10 @@ from theme import PALETTES
 from modern_ui import tx, text, button, label, with_icon, ui_icon
 from library_features import rating_of
 from rating_stars import star_strip, rating_caption
+from reading_features import progress_of, reading_of
+from reading_ui import format_caption, progress_bar
 
 CARD_WIDTH = 180
-SLOT_WIDTH = CARD_WIDTH + 16
 GRID_GAP = 4
 STATUS_COLORS = {
     "Light": {"read": "#26734C", "in_progress": "#94641E", "unread": ACCENT_COLOR},
@@ -97,9 +98,10 @@ def cover_pixmap(book, size, theme):
 
 class BookCard(QWidget):
     """Responsive cover-first card; fixed slot keeps neighbours stable on hover."""
-    def __init__(self, book, theme, open_book, quick_menu=None, parent=None, selection_callback=None, selected=False):
+    def __init__(self, book, theme, open_book, quick_menu=None, parent=None, selection_callback=None, selected=False, mode="standard"):
         super().__init__(parent)
         self.book = book
+        self.mode = mode
         self.selection_callback = selection_callback
         self.theme = theme
         self.setObjectName('cardSlot')
@@ -140,6 +142,15 @@ class BookCard(QWidget):
         self.rating_label.setFixedHeight(15)
         self.update_rating()
         lay.addWidget(self.rating_label)
+        self.progress_caption = label('', 'muted')
+        self.progress_caption.setFixedHeight(16)
+        self.progress_bar = progress_bar()
+        self.format_label = label('', 'muted')
+        self.format_label.setFixedHeight(16)
+        lay.addWidget(self.format_label)
+        lay.addWidget(self.progress_caption)
+        lay.addWidget(self.progress_bar)
+        self.update_reading_display()
         lay.addStretch()
         row = QHBoxLayout()
         row.setSpacing(3)
@@ -169,6 +180,11 @@ class BookCard(QWidget):
             more.clicked.connect(lambda: quick_menu(book, more.mapToGlobal(more.rect().bottomLeft())))
             row.addWidget(more)
         lay.addLayout(row)
+        if self.mode == 'minimal':
+            self.title.hide()
+            self.author.hide()
+            self.status_tag.hide()
+        self.cover.setAccessibleName(str(book.get('title') or text('no_title')))
         self.set_card_width(CARD_WIDTH)
 
     def open_or_select(self, callback, book):
@@ -179,7 +195,7 @@ class BookCard(QWidget):
 
     def update_rating(self):
         value = rating_of(self.book)
-        self.rating_label.setVisible(value > 0)
+        self.rating_label.setVisible(value > 0 and self.mode != "minimal")
         self.rating_label.setToolTip(rating_caption(value))
         self.rating_label.setAccessibleName(rating_caption(value))
         if value:
@@ -187,9 +203,21 @@ class BookCard(QWidget):
         else:
             self.rating_label.clear()
 
+    def update_reading_display(self):
+        page, total, percent = progress_of(self.book)
+        fmt = reading_of(self.book)['format']
+        detailed = self.mode == 'detailed'
+        self.format_label.setText(format_caption(fmt))
+        self.format_label.setVisible(detailed and fmt != 'unspecified')
+        self.progress_caption.setText(f'{page}/{total} · {percent}%' if total else f'{page} {tx("sayfa", "pages")}')
+        self.progress_caption.setVisible(detailed and bool(page or total))
+        self.progress_bar.setValue(percent or 0)
+        self.progress_bar.setVisible(detailed and bool(total))
+
     def update_preferences(self, theme):
         self.theme = theme
         self.update_rating()
+        self.update_reading_display()
         self._anim.stop()
         self._hovered = False
         self._lift(0.0)
@@ -205,7 +233,7 @@ class BookCard(QWidget):
         if self.selection_callback is not None:
             self.select_check.setAccessibleName(tip)
         self.cover.setToolTip(tip)
-        self.cover.setAccessibleName(tip)
+        self.cover.setAccessibleName(f"{self.book.get('title') or text('no_title')} · {tip}")
         if self.more is not None:
             self.more.setIcon(ui_icon('more', theme))
             tip = tx('Kitap işlemleri', 'Book actions')
@@ -222,7 +250,7 @@ class BookCard(QWidget):
         cover_w = width-22
         cover_h = round(cover_w*1.32)
         # Reserve a consistent rating row, even for unrated books.
-        height = cover_h + 142
+        height = cover_h + {'minimal': 62, 'standard': 142, 'detailed': 195}[self.mode]
         self.setFixedSize(width+16, height+16)
         self.card.setFixedSize(width, height)
         size = QSize(cover_w, cover_h)
