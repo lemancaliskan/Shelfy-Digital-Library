@@ -1,0 +1,149 @@
+"""Shelfy color system, native palette and Qt styles."""
+from pathlib import Path
+from PySide6.QtGui import QColor, QPalette
+from PySide6.QtWidgets import QApplication
+from assets_manager import PRIMARY_COLOR, ACCENT_COLOR, HOVER_COLOR, BORDER_COLOR
+
+ROOT = Path(__file__).resolve().parent
+
+PALETTES = {
+    'Light': dict(bg='#FFFFFF', surface='#FFFFFF', text='#21192F', muted='#6E667B', border='#E9E5EF',
+        accent=PRIMARY_COLOR, soft='#F1EDF9', onsoft=ACCENT_COLOR,
+        cover='#F4F1F8', danger='#A52949', card='#FFFFFF', cardedge='#EEEAF3',
+        glow=BORDER_COLOR, title='#21192F', sidebar='#F8F6FC', scroll='#C8C3D0'),
+    'Dark': dict(bg='#17151B', surface='#23202B', text='#F1EDF6', muted='#B4ACBF', border='#37323F',
+        accent=HOVER_COLOR, soft='#302A40', onsoft='#E8E2FF',
+        cover='#2B2634', danger='#FFB0BC', card='#211E28', cardedge='#2E2937',
+        glow=HOVER_COLOR, title='#F5F2FB', sidebar='#1D1924', scroll='#554F60'),
+}
+
+
+def apply_palette(theme):
+    """Set Qt's native palette as well as QSS: popup windows have their own surfaces."""
+    p = PALETTES[theme]
+    palette = QPalette()
+    roles = {'Window': 'bg', 'WindowText': 'text', 'Base': 'surface', 'AlternateBase': 'bg',
+             'Text': 'text', 'Button': 'surface', 'ButtonText': 'text', 'ToolTipBase': 'surface',
+             'ToolTipText': 'text', 'Highlight': 'soft', 'HighlightedText': 'onsoft',
+             'PlaceholderText': 'muted', 'Link': 'accent', 'LinkVisited': 'accent', 'Mid': 'border'}
+    for role, key in roles.items():
+        palette.setColor(getattr(QPalette.ColorRole, role), QColor(p[key]))
+    for role in (QPalette.ColorRole.Text, QPalette.ColorRole.ButtonText, QPalette.ColorRole.WindowText):
+        palette.setColor(QPalette.ColorGroup.Disabled, role, QColor(p['muted']))
+    QApplication.instance().setPalette(palette)
+
+
+def stylesheet(theme):
+    p = PALETTES[theme]
+    fg = '#FFFFFF'
+    arrow = (ROOT / 'assets' / ('chevron_dark.svg' if theme == 'Dark' else 'chevron_light.svg')).as_posix()
+    check = (ROOT / 'assets' / 'check.svg').as_posix()
+    return f'''
+    QWidget {{ color:{p['text']}; font-family:"Segoe UI", "Noto Sans", sans-serif; font-size:13px; }}
+    QMainWindow, QWidget#canvas {{ background:{p['bg']}; }}
+    QFrame#sidebar {{ background:{p['sidebar']}; border-radius:0; border-left:0; border-top:0; border-bottom:0; border-right:1px solid {p['border']}; }}
+    QWidget#listBody, QWidget#listViewport, QScrollArea#collectionScroll {{ background:{p['sidebar']}; border:0; }}
+    QWidget#cardSlot {{ background:transparent; }}
+    QWidget#gridViewport {{ background:{p['bg']}; }}
+    QLabel {{ background:transparent; border:0; }}
+    QLabel#muted {{ color:{p['muted']}; }}
+    QLabel#headline {{ font-size:24px; font-weight:700; }}
+    QLabel#pill {{ background:{p['soft']}; color:{p['onsoft']}; border-radius:8px; padding:4px 8px; font-size:11px; font-weight:600; }}
+    QPushButton {{ background:{p['surface']}; border:1px solid {p['border']}; border-radius:8px; padding:7px 12px; min-height:20px; }}
+    QPushButton:hover {{ background:{p['soft']}; color:{p['onsoft']}; }}
+    QPushButton:focus, QLineEdit:focus, QComboBox:focus {{ border:2px solid {p['accent']}; }}
+    QPushButton:disabled {{ color:{p['muted']}; background:{p['bg']}; }}
+    QPushButton#nav:hover {{ background:{p['soft']}; color:{p['onsoft']}; }}
+    QPushButton#danger {{ color:{p['danger']}; }}
+    QPushButton#quiet {{ border:1px solid transparent; background:transparent; color:{p['muted']}; padding:5px 7px; }}
+    QPushButton#quiet:hover {{ color:{p['onsoft']}; background:{p['soft']}; }}
+    QPushButton#quiet:focus, QPushButton#viewToggle:focus, QPushButton#bookMenuButton:focus {{ border:1px solid {p['accent']}; }}
+    QPushButton#bookTitleButton:hover {{ color:{p['title']}; border-color:{p['cardedge']}; }}
+    QPushButton#coverButton {{ background:transparent; border:1px solid transparent; padding:0; min-height:0; }}
+    QPushButton#coverButton:focus {{ border-color:{p['glow']}; }}
+    QPushButton#bookMenuButton:hover {{ background:{p['soft']}; }}
+    QPushButton:checked {{ background:{p['soft']}; color:{p['onsoft']}; border-color:{p['accent']}; }}
+    QLineEdit {{ background:{p['surface']}; color:{p['text']}; border:1px solid {p['border']}; border-radius:10px; padding:9px 11px; min-height:18px; selection-background-color:{p['accent']}; selection-color:{fg}; }}
+    QScrollArea {{ background:transparent; border:0; }}
+    QScrollBar::handle:vertical:hover {{ background:{p['muted']}; }}
+    QScrollBar::add-line, QScrollBar::sub-line {{ height:0; width:0; }}
+    QScrollBar::add-page, QScrollBar::sub-page {{ background:transparent; }}
+    QScrollBar:horizontal {{ background:transparent; height:9px; }}
+    QTableWidget {{ background:{p['surface']}; alternate-background-color:{p['bg']}; border:1px solid {p['border']}; border-radius:8px; gridline-color:{p['border']}; selection-background-color:{p['soft']}; selection-color:{p['onsoft']}; }}
+    QHeaderView::section {{ background:{p['surface']}; color:{p['muted']}; border:0; border-bottom:1px solid {p['border']}; padding:10px; font-weight:600; }}
+    QCheckBox {{ spacing:9px; padding:5px; }}
+    QCheckBox::indicator {{ width:17px; height:17px; border:1px solid {p['muted']}; border-radius:4px; background:{p['surface']}; }}
+    QCheckBox::indicator:checked {{ background:{p['accent']}; border-color:{p['accent']}; image:url("{check}"); }}
+    QToolTip {{ background:{p['surface']}; color:{p['text']}; border:1px solid {p['border']}; padding:5px; }}
+    QPushButton#smallIcon {{ border:1px solid transparent; background:transparent; padding:0; min-height:0; border-radius:6px; }}
+    QPushButton#smallIcon:hover, QPushButton#collectionToggle:hover {{ background:{p['soft']}; }}
+    QPushButton#smallIcon:focus, QPushButton#collectionToggle:focus {{ border-color:{p['accent']}; }}
+    QPushButton#collectionToggle {{ border:1px solid transparent; background:transparent; min-height:0; border-radius:6px; text-align:left; padding:0 5px; color:{p['muted']}; font-size:11px; font-weight:600; }}
+    QPushButton#prefButton:hover {{ background:{p['soft']}; }}
+    QLabel#footerBrand {{ color:{p['accent']}; font-size:13px; font-weight:600; padding:0; }}
+    QLabel#version {{ color:{p['muted']}; font-size:11px; font-weight:400; padding:0; }}
+    QLabel#dialogTitle {{ font-size:21px; font-weight:700; }}
+    QPushButton#viewToggle {{ min-height:0; padding:0; background:transparent; border:1px solid transparent; border-radius:6px; }}
+    QPushButton#viewToggle:hover {{ background:{p['soft']}; }}
+    QComboBox {{ background:{p['surface']}; color:{p['text']}; border:1px solid {p['border']}; min-height:18px; selection-background-color:{p['accent']}; selection-color:{fg}; combobox-popup:0; padding:6px 26px 6px 10px; border-radius:8px; }}
+    QComboBox::drop-down {{ subcontrol-origin:border; subcontrol-position:top right; width:26px; border:0; }}
+    QComboBox::down-arrow {{ image:url("{arrow}"); width:14px; height:14px; }}
+    QListView#comboPopup::item:selected, QListView#comboPopup::item:hover {{ background:{p['soft']}; color:{p['onsoft']}; }}
+    QMenu::item {{ padding:8px 22px 8px 12px; border-radius:5px; min-height:18px; }}
+    QMenu::item:selected {{ background:{p['soft']}; color:{p['onsoft']}; }}
+    QMenu::separator {{ height:1px; background:{p['border']}; margin:4px 8px; }}
+    QDialog {{ background:{p['bg']}; }}
+    QDialog QPushButton {{ min-height:22px; }}
+    QFrame#dialogDivider {{ background:{p['border']}; border:0; }}
+    QScrollArea#dialogScroll, QWidget#dialogViewport, QWidget#dialogSurface {{ background:{p['bg']}; border:0; border-radius:0; }}
+    QCheckBox#collectionCheck {{ background:{p['surface']}; color:{p['text']}; border:1px solid {p['border']}; border-radius:8px; padding:9px 10px; spacing:10px; }}
+    QCheckBox#collectionCheck:hover {{ background:{p['soft']}; }}
+    QCheckBox#collectionCheck:checked, QCheckBox#collectionCheck:focus {{ border-color:{p['accent']}; }}
+    QStatusBar {{ background:{p['bg']}; color:{p['muted']}; }}
+    QLabel#section {{ font-size:15px; font-weight:600; }}
+    QLabel#eyebrow {{ color:{p['muted']}; font-size:11px; font-weight:600; }}
+    QPushButton#nav {{ background:transparent; text-align:left; min-height:36px; font-size:13px; border:1px solid transparent; border-left:3px solid transparent; padding:0 10px; border-radius:7px; }}
+    QPushButton#nav:checked {{ border:1px solid transparent; font-weight:600; background:{p['soft']}; border-left-color:{p['accent']}; color:{p['onsoft']}; }}
+    QPushButton#nav:focus {{ border:1px solid {p['accent']}; }}
+    QPushButton#prefButton {{ padding:4px 8px; min-height:0; border-radius:8px; color:{p['text']}; background:transparent; border:1px solid transparent; }}
+    QPushButton#prefButton:focus {{ border-color:{p['accent']}; }}
+    QPushButton#primary {{ color:{fg}; font-weight:600; background:{PRIMARY_COLOR}; border:1px solid {PRIMARY_COLOR}; border-radius:9px; }}
+    QPushButton#primary:hover {{ background:{ACCENT_COLOR}; border-color:{ACCENT_COLOR}; }}
+    QPushButton#primary:focus {{ border-color:{BORDER_COLOR}; }}
+    QFrame#bookCard {{ background:{p['card']}; border:1px solid {p['cardedge']}; border-radius:14px; }}
+    QPushButton#bookTitleButton {{ color:{p['title']}; background:transparent; border:1px solid transparent; text-align:left; padding:0; min-height:0; font-size:14px; font-weight:600; }}
+    QPushButton#bookTitleButton:focus {{ border-color:{p['accent']}; }}
+    QLabel#readingStatus {{ font-size:11px; font-weight:500; }}
+    QPushButton#bookMenuButton {{ background:transparent; border:1px solid transparent; padding:0; min-height:0; color:{p['title']}; font-size:17px; border-radius:7px; }}
+    QScrollBar:vertical {{ background:transparent; width:6px; margin:2px; }}
+    QScrollBar::handle:vertical {{ border-radius:3px; min-height:30px; background:{p['scroll']}; }}
+    QScrollBar::handle:horizontal {{ border-radius:3px; min-width:30px; background:{p['scroll']}; }}
+    QFrame#emptyState {{ background:transparent; border:0; }}
+    QFrame#formSection {{ background:{p['surface']}; border:1px solid {p['border']}; border-radius:12px; }}
+    QMenu {{ selection-background-color:{p['soft']}; selection-color:{p['onsoft']}; background:{p['surface']}; color:{p['text']}; border:1px solid {p['border']}; border-radius:8px; padding:4px; }}
+    QLabel#heading {{ font-size:28px; font-weight:700; color:{PRIMARY_COLOR if theme=='Light' else HOVER_COLOR}; }}
+    QLabel#headerDot {{ color:{p['muted']}; font-size:12px; }}
+    QLabel#resultCount {{ font-size:13px; font-weight:600; color:{p['muted']}; }}
+    QPushButton#headerMetric {{ background:transparent; border:1px solid transparent; border-radius:5px; padding:0 4px; min-height:0; font-size:13px; font-weight:400; color:{p['muted']}; }}
+    QPushButton#headerMetric:checked {{ background:transparent; border-color:transparent; color:{p['onsoft'] if theme=='Light' else '#C5B7F5'}; font-weight:400; }}
+    QPushButton#headerMetric:hover {{ color:{p['onsoft']}; background:{p['soft']}; }}
+    QPushButton#headerMetric:focus {{ border:1px solid {p['accent']}; }}
+    QLineEdit#librarySearch {{ background:{p['cover']}; border:1px solid transparent; border-radius:9px; padding:0 10px; font-size:13px; }}
+    QLineEdit#librarySearch:focus {{ border:1px solid {p['accent']}; }}
+    QComboBox#sortControl {{ background:transparent; border:1px solid transparent; border-radius:8px; padding:0 25px 0 10px; font-size:13px; }}
+    QPushButton#filterToggle {{ min-height:0; background:transparent; border:1px solid transparent; border-radius:8px; padding:0 8px; font-size:13px; }}
+    QComboBox#sortControl:hover, QPushButton#filterToggle:hover, QPushButton#filterToggle:checked {{ background:{p['soft']}; border-color:transparent; color:{p['onsoft']}; }}
+    QComboBox#sortControl:focus, QPushButton#filterToggle:focus {{ border-color:{p['accent']}; }}
+    QFrame#toolSeparator {{ background:{p['border']}; border:0; }}
+    QFrame#viewGroup {{ background:{p['cover']}; border:0; border-radius:9px; }}
+    QPushButton#viewToggle:checked {{ color:{p['onsoft']}; border-color:{p['border']}; background:{p['surface']}; border:1px solid {p['border']}; }}
+    QPushButton#viewToggle:focus {{ border-color:{p['accent']}; }}
+    QFrame#filterSurface {{ background:{p['sidebar']}; border:1px solid {p['border']}; border-radius:10px; }}
+    QFrame#filterSurface QComboBox {{ background:{p['surface']}; }}
+    QFrame#shelfyComboContainer {{ background:{p['surface']}; border:1px solid {p['border']}; border-radius:0; }}
+    QComboBox QAbstractItemView, QListView#comboPopup {{ color:{p['text']}; selection-background-color:{p['soft']}; selection-color:{p['onsoft']}; background:{p['surface']}; border:0; border-radius:0; padding:4px; outline:0; }}
+    QListView#comboPopup::item {{ min-height:30px; padding:4px 8px; border-radius:5px; }}
+    QPushButton#confirmDelete {{ background:{p['danger'] if theme=='Light' else '#A52949'}; color:#FFFFFF; border:1px solid transparent; border-radius:9px; font-weight:600; }}
+    QPushButton#confirmDelete:hover {{ background:#86213B; color:#FFFFFF; }}
+    QPushButton#confirmDelete:focus {{ border:2px solid {p['accent']}; }}
+    '''

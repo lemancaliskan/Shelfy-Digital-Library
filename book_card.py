@@ -1,0 +1,248 @@
+"""Cover rendering and responsive library cards."""
+from pathlib import Path
+import hashlib
+from PySide6.QtCore import Qt, QSize, QRectF, QVariantAnimation, QEasingCurve
+from PySide6.QtGui import QColor, QFont, QIcon, QImageReader, QPainter, QPen, QPixmap, QPainterPath
+from PySide6.QtWidgets import QWidget, QFrame, QVBoxLayout, QHBoxLayout, QGraphicsDropShadowEffect
+from assets_manager import ACCENT_COLOR
+from theme import PALETTES
+from modern_ui import tx, text, button, label, with_icon, ui_icon
+
+CARD_WIDTH = 180
+SLOT_WIDTH = CARD_WIDTH + 16
+GRID_GAP = 4
+STATUS_COLORS = {
+    "Light": {"read": "#26734C", "in_progress": "#94641E", "unread": ACCENT_COLOR},
+    "Dark": {"read": "#A7E5C6", "in_progress": "#F0CA89", "unread": "#D7CBFA"},
+}
+
+
+def cover_pixmap(book, size, theme):
+    """Preserve original aspect ratio; generate a designed cover only if absent."""
+    target = QPixmap(size)
+    target.fill(Qt.transparent)
+    path = book.get('cover') or ''
+    image = None
+    if path and path != 'default' and not str(path).startswith(('http://', 'https://')) and Path(path).is_file():
+        reader = QImageReader(str(path))
+        reader.setAutoTransform(True)
+        original = reader.size()
+        if original.isValid():
+            reader.setScaledSize(original.scaled(QSize(size.width()*2, size.height()*2), Qt.KeepAspectRatio))
+        image = reader.read()
+    painter = QPainter(target)
+    painter.setRenderHint(QPainter.Antialiasing)
+    w, h = size.width(), size.height()
+    if image is not None and not image.isNull():
+        pm = QPixmap.fromImage(image).scaled(size, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        x, y = (w-pm.width()) // 2, (h-pm.height()) // 2
+        clip = QPainterPath()
+        clip.addRoundedRect(QRectF(x, y, pm.width(), pm.height()), 3, 3)
+        painter.setClipPath(clip)
+        painter.drawPixmap(x, y, pm)
+    else:
+        title = str(book.get('title') or 'Shelfy')
+        author = str(book.get('author') or '')
+        colors = [('#4E148C', '#F6EDFF'), ('#613DC1', '#FFFFFF'), ('#34365C', '#F2F2FF'), ('#DCDCF5', '#30264F'), ('#DCEEF8', '#283F55')]
+        bg, fg = colors[hashlib.sha256(title.encode('utf-8')).digest()[0] % len(colors)]
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(bg))
+        painter.drawRoundedRect(QRectF(0, 0, w, h), 4, 4)
+        painter.setBrush(QColor(0, 0, 0, 35))
+        painter.drawRect(QRectF(0, 4, max(2, w*.045), h-8))
+        painter.setPen(QPen(QColor(fg), max(0.6, w/170)))
+        inset = max(4, w*.10)
+        painter.drawRoundedRect(QRectF(inset, inset, w-2*inset, h-2*inset), 2, 2)
+        if w >= 70:
+            font = QFont('Georgia')
+            font.setPixelSize(max(11, int(w*.13)))
+            font.setBold(True)
+            painter.setFont(font)
+            fm = painter.fontMetrics()
+            content_w = int(w-2*inset-10)
+            # Bound long titles to a compact block; full title remains on card.
+            words = title.split()
+            lines = []
+            line = ''
+            while words and len(lines) < 4:
+                trial = (line+' '+words[0]).strip()
+                if fm.horizontalAdvance(trial) <= content_w:
+                    line = trial
+                    words.pop(0)
+                elif line:
+                    lines.append(line)
+                    line = ''
+                else:
+                    lines.append(fm.elidedText(words.pop(0), Qt.ElideRight, content_w))
+            if line and len(lines) < 4:
+                lines.append(line)
+            if words and lines:
+                lines[-1] = fm.elidedText(lines[-1]+'…', Qt.ElideRight, content_w)
+            align = Qt.AlignmentFlag.AlignHCenter.value | Qt.AlignmentFlag.AlignVCenter.value
+            painter.drawText(QRectF(inset+5, h*.23, content_w, h*.48), align, '\n'.join(lines))
+            font = QFont('Segoe UI')
+            font.setPixelSize(max(8, int(w*.075)))
+            painter.setFont(font)
+            painter.drawText(
+                QRectF(inset+5, h*.76, content_w, h*.13),
+                align,
+                painter.fontMetrics().elidedText(author, Qt.ElideRight, content_w)
+            )
+            painter.drawLine(int(w*.38), int(h*.17), int(w*.62), int(h*.17))
+    painter.end()
+    return target
+
+
+class BookCard(QWidget):
+    """Responsive cover-first card; fixed slot keeps neighbours stable on hover."""
+    def __init__(self, book, theme, open_book, quick_menu=None, parent=None):
+        super().__init__(parent)
+        self.book = book
+        self.theme = theme
+        self.setObjectName('cardSlot')
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.card = QFrame(self)
+        self.card.setObjectName('bookCard')
+        self.card.move(8, 8)
+        self._hovered = False
+        self._lift_amount = 0.0
+        self._width = 0
+        self._effect = QGraphicsDropShadowEffect(self.card)
+        self._effect.setOffset(0, 1)
+        self._effect.setBlurRadius(12)
+        self._effect.setEnabled(False)
+        self.card.setGraphicsEffect(self._effect)
+        self._anim = QVariantAnimation(self)
+        self._anim.setDuration(170)
+        self._anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._anim.valueChanged.connect(self._lift)
+        self._anim.finished.connect(self._settle)
+        lay = QVBoxLayout(self.card)
+        lay.setContentsMargins(10, 10, 10, 9)
+        lay.setSpacing(5)
+        self.cover = button(
+            '',
+            lambda: open_book(book),
+            'coverButton',
+            tx('Kitap detaylarını aç', 'Open book details')
+        )
+        lay.addWidget(self.cover)
+        self.title = button('', lambda: open_book(book), 'bookTitleButton', book.get('title') or text('no_title'))
+        self.title.setFixedHeight(36)
+        lay.addWidget(self.title)
+        self.author = label('', 'muted')
+        self.author.setToolTip(book.get('author', ''))
+        lay.addWidget(self.author)
+        lay.addStretch()
+        row = QHBoxLayout()
+        row.setSpacing(3)
+        status = book.get('reading_status', 'unread')
+        colors = STATUS_COLORS[theme]
+        tag = label('●  '+text(status if status in colors else 'unread'), 'readingStatus')
+        self.status_tag = tag
+        self.more = None
+        tag.setStyleSheet(f'color:{colors.get(status,colors["unread"])}; background:transparent; font-size:11px;')
+        row.addWidget(tag)
+        row.addStretch()
+        if quick_menu:
+            more = with_icon(
+                button('', role='bookMenuButton', tip=tx('Kitap işlemleri', 'Book actions')),
+                'more',
+                theme,
+                size=17
+            )
+            self.more = more
+            more.setFixedSize(28, 28)
+            more.clicked.connect(lambda: quick_menu(book, more.mapToGlobal(more.rect().bottomLeft())))
+            row.addWidget(more)
+        lay.addLayout(row)
+        self.set_card_width(CARD_WIDTH)
+
+    def update_preferences(self, theme):
+        self.theme = theme
+        self._anim.stop()
+        self._hovered = False
+        self._lift(0.0)
+        self._effect.setEnabled(False)
+        self.card.setStyleSheet('')
+        status = self.book.get('reading_status', 'unread')
+        colors = STATUS_COLORS[theme]
+        if status not in colors:
+            status = 'unread'
+        self.status_tag.setText('●  '+text(status))
+        self.status_tag.setStyleSheet(f'color:{colors[status]}; background:transparent; font-size:11px;')
+        tip = tx('Kitap detaylarını aç', 'Open book details')
+        self.cover.setToolTip(tip)
+        self.cover.setAccessibleName(tip)
+        if self.more is not None:
+            self.more.setIcon(ui_icon('more', theme))
+            tip = tx('Kitap işlemleri', 'Book actions')
+            self.more.setToolTip(tip)
+            self.more.setAccessibleName(tip)
+        width = self._width or CARD_WIDTH
+        self._width = 0
+        self.set_card_width(width)
+
+    def set_card_width(self, width):
+        if width == self._width:
+            return
+        self._width = width
+        cover_w = width-22
+        cover_h = round(cover_w*1.32)
+        height = cover_h+112
+        self.setFixedSize(width+16, height+16)
+        self.card.setFixedSize(width, height)
+        size = QSize(cover_w, cover_h)
+        self.cover.setIcon(QIcon(cover_pixmap(self.book, size, self.theme)))
+        self.cover.setIconSize(size)
+        self.cover.setFixedHeight(cover_h+2)
+        full = str(self.book.get('title') or text('no_title'))
+        self.title.ensurePolished()
+        fm = self.title.fontMetrics()
+        limit = width-26
+        words = full.split()
+        first = ''
+        while words and fm.horizontalAdvance((first+' '+words[0]).strip()) <= limit:
+            first = (first+' '+words.pop(0)).strip()
+        if not first and words:
+            first = fm.elidedText(words.pop(0), Qt.ElideRight, limit)
+        second = fm.elidedText(' '.join(words), Qt.ElideRight, limit)
+        self.title.setText(first+('\n'+second if second else ''))
+        self.author.setText(self.author.fontMetrics().elidedText(
+            str(self.book.get('author') or text('unknown')),
+            Qt.ElideRight,
+            limit
+        ))
+
+    def _lift(self, value):
+        self._lift_amount = float(value)
+        self.card.move(8, 8-round(self._lift_amount))
+        color = QColor(PALETTES[self.theme]['glow'])
+        color.setAlpha(round(145*self._lift_amount/5))
+        self._effect.setColor(color)
+        self._effect.setBlurRadius(8+self._lift_amount*1.2)
+
+    def _settle(self):
+        if not self._hovered:
+            self._effect.setEnabled(False)
+
+    def _hover(self, active):
+        if active == self._hovered:
+            return
+        self._hovered = active
+        p = PALETTES[self.theme]
+        self.card.setStyleSheet(f'QFrame#bookCard {{ background:{p["card"]}; border:1px solid {p["glow"] if active else p["cardedge"]}; border-radius:12px; }}')
+        if active:
+            self._effect.setEnabled(True)
+        self._anim.stop()
+        self._anim.setStartValue(self._lift_amount)
+        self._anim.setEndValue(5.0 if active else 0.0)
+        self._anim.start()
+
+    def enterEvent(self, event):
+        super().enterEvent(event)
+        self._hover(True)
+
+    def leaveEvent(self, event):
+        super().leaveEvent(event)
+        self._hover(False)

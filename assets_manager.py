@@ -1,0 +1,6 @@
+"""Shelfy brand color constants."""
+
+PRIMARY_COLOR = "#613DC1"
+ACCENT_COLOR = "#4E148C"
+HOVER_COLOR = "#858AE3"
+BORDER_COLOR = "#97DFFC"
