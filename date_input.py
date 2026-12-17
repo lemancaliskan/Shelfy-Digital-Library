@@ -12,9 +12,10 @@ from theme import ROOT
 
 
 class DateInput(QLineEdit):
-    def __init__(self, value, theme, parent=None):
+    def __init__(self, value, theme, parent=None, *, allow_future=False):
         super().__init__(parent)
         self.theme = theme
+        self.allow_future = allow_future
         self.setObjectName('readingDate')
         self.setPlaceholderText(tx('GG.AA.YYYY', 'YYYY-MM-DD'))
         self.setMaxLength(10)
@@ -62,7 +63,7 @@ class DateInput(QLineEdit):
         calendar.setFirstDayOfWeek(Qt.DayOfWeek.Monday)
         calendar.setVerticalHeaderFormat(QCalendarWidget.VerticalHeaderFormat.NoVerticalHeader)
         calendar.setMinimumDate(QDate(1, 1, 1))
-        calendar.setMaximumDate(QDate.currentDate())
+        calendar.setMaximumDate(QDate(9999, 12, 31) if self.allow_future else QDate.currentDate())
         calendar.setGridVisible(False)
         chevron = QIcon(str(ROOT / 'assets' / f'toggle_down_{self.theme.lower()}.svg')).pixmap(16, 16)
         for name, angle in (('qt_calendar_prevmonth', 90), ('qt_calendar_nextmonth', -90)):

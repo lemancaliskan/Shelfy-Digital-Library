@@ -3,6 +3,8 @@ from copy import deepcopy
 from PySide6.QtCore import Qt, QSize
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, QScrollArea,
     QWidget, QLabel, QTabWidget, QPlainTextEdit, QListWidget, QSpinBox, QMenu, QSizePolicy)
+from collection_features import ownership_of, loan_of, LOAN_STATES, overdue
+from collection_management_ui import ownership_caption, date_caption
 from modern_ui import tx, text, label, button, combo, set_combo, themed_scroll, divider, dialog_footer, confirm_delete, with_icon
 from book_card import cover_pixmap
 from library_features import rating_of
@@ -109,6 +111,7 @@ class BookDetails(QDialog):
         menu = QMenu(more)
         for caption, callback in [(text('edit_book'), parent.edit_book),
                                   (text('manage_lists'), parent.manage_lists),
+                                  (tx('Sahiplik ve ödünç', 'Ownership and loans'), parent.manage_loan),
                                   (parent.favorite_action_text(book), parent.favorite)]:
             menu.addAction(caption, lambda checked=False, fn=callback: self.navigate(fn, book))
         more.setMenu(menu)
@@ -122,8 +125,19 @@ class BookDetails(QDialog):
             author_link.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
             info.addWidget(author_link)
         meta = ' · '.join([str(book[k]) for k in ('category', 'language', 'year') if book.get(k)]
-                          + [text('available' if book.get('owned', True) else 'borrowed')])
+                          + [ownership_caption(ownership_of(book))])
         info.addWidget(label(meta, 'muted', True))
+        if ownership_of(book) in LOAN_STATES:
+            loan = loan_of(book)
+            parts = [loan['person']] if loan['person'] else []
+            if loan['date']:
+                parts.append(tx('Ödünç: ', 'Loan: ') + date_caption(loan['date']))
+            if loan['due_date']:
+                parts.append(tx('İade: ', 'Due: ') + date_caption(loan['due_date']))
+            if overdue(book):
+                parts.append(tx('Gecikti', 'Overdue'))
+            if parts:
+                info.addWidget(label(' · '.join(parts), 'muted', True))
         info.addSpacing(5)
         self.status = combo([(text(k), k) for k in ('unread', 'in_progress', 'read')])
         set_combo(self.status, book.get('reading_status', 'unread'))

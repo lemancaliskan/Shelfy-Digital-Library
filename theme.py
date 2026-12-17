@@ -44,6 +44,7 @@ def stylesheet(theme):
     QWidget {{ color:{p['text']}; font-family:"Segoe UI", "Noto Sans", sans-serif; font-size:13px; }}
     QMainWindow, QWidget#canvas {{ background:{p['bg']}; }}
     QFrame#sidebar {{ background:{p['sidebar']}; border-radius:0; border-left:0; border-top:0; border-bottom:0; border-right:1px solid {p['border']}; }}
+    QScrollArea#sidebarScroll, QWidget#sidebarViewport {{ background:{p['sidebar']}; border:0; }}
     QWidget#listBody, QWidget#listViewport, QScrollArea#collectionScroll {{ background:{p['sidebar']}; border:0; }}
     QWidget#cardSlot {{ background:transparent; }}
     QWidget#gridViewport {{ background:{p['bg']}; }}
@@ -143,7 +144,7 @@ def stylesheet(theme):
     QStatusBar {{ background:{p['bg']}; color:{p['muted']}; }}
     QLabel#section {{ font-size:15px; font-weight:600; }}
     QLabel#eyebrow {{ color:{p['muted']}; font-size:11px; font-weight:600; }}
-    QPushButton#nav {{ background:transparent; text-align:left; min-height:36px; font-size:13px; border:1px solid transparent; border-left:3px solid transparent; padding:0 10px; border-radius:7px; }}
+    QPushButton#nav {{ background:transparent; text-align:left; min-height:30px; font-size:13px; border:1px solid transparent; border-left:3px solid transparent; padding:0 10px; border-radius:7px; }}
     QPushButton#nav:checked {{ border:1px solid transparent; font-weight:600; background:{p['soft']}; border-left-color:{p['accent']}; color:{p['onsoft']}; }}
     QPushButton#nav:focus {{ border:1px solid {p['accent']}; }}
     QPushButton#prefButton {{ padding:4px 8px; min-height:0; border-radius:8px; color:{p['text']}; background:transparent; border:1px solid transparent; }}

@@ -16,6 +16,8 @@ from library_features import APP_VERSION, smart_matches
 from book_details import BookDetails
 from collection_dialog import SmartCollectionDialog
 from bulk_dialog import BulkDialog
+from collection_features import ownership_of, loan_of, overdue
+from collection_management_ui import (LoanDialog, ownership_caption, date_caption, filter_fields, filter_options, import_csv, export_csv)
 PAGE_SIZE = 48
 
 
@@ -39,7 +41,7 @@ class App(QMainWindow):
         self.db._load_data()
         self.scope = ('all', '')
         self.query = ''
-        self.filters = {'category': '', 'subcategory': '', 'language': '', 'stock': '', 'status': ''}
+        self.filters = {key: '' for key, _ in filter_fields()}
         self.sort = 'sort_newest'
         self.page = 0
         self.cards = []
@@ -305,7 +307,7 @@ class App(QMainWindow):
             self.library_label.setText(tx('KÜTÜPHANE', 'LIBRARY'))
             captions = {'all': tx('Tüm kitaplar', 'All books'), 'in_progress': text('in_progress'),
                       'unread': text('unread'), 'read': text('read'), 'favorites': tx('Favoriler', 'Favorites'),
-                      'borrowed': text('borrowed')}
+                      'borrowed': text('borrowed'), 'borrowed_in': text('borrowed_in'), 'wishlist': text('wishlist')}
             for (key, name), b in self.nav.items():
                 if key in ('list', 'smart'):
                     icon(b, 'collection' if key == 'list' else 'filter')
@@ -326,6 +328,8 @@ class App(QMainWindow):
             icon(self.insights_btn, 'insights')
             self.card_prefs_btn.setText(tx('Kart görünümü', 'Card appearance'))
             icon(self.card_prefs_btn, 'appearance')
+            self.transfer_btn.setText(tx('CSV aktarımı', 'CSV transfer'))
+            icon(self.transfer_btn, 'transfer')
             self.select_btn.setText(tx('Seç', 'Select'))
             self.smart_edit.setText(tx('Kurallar', 'Rules'))
             self.select_page_btn.setText(tx('Bu sayfayı seç', 'Select page'))
@@ -349,8 +353,8 @@ class App(QMainWindow):
             self.search_action.setIcon(ui_icon('search', self.theme))
             self.search.setAccessibleName(text('search_placeholder'))
             self.search.setToolTip(tx(
-                'Kitap, yazar, ISBN, yayınevi (Ctrl+F)',
-                'Title, author, ISBN, publisher (Ctrl+F)'
+                'Kitap, yazar, ISBN, yayınevi, özet veya ödünç kişi (Ctrl+F)',
+                'Title, author, ISBN, publisher, summary or loan contact (Ctrl+F)'
             ))
             self.sort_combo.blockSignals(True)
             try:
@@ -364,9 +368,7 @@ class App(QMainWindow):
             tip(self.grid_btn, tx('Kapak görünümü', 'Cover view'))
             icon(self.table_btn, 'table')
             tip(self.table_btn, tx('Tablo görünümü', 'Table view'))
-            for key, name in [('category', text('category')), ('subcategory', tx('Alt kategori', 'Subcategory')),
-                             ('language', tx('Dil', 'Language')), ('stock', tx('Sahiplik', 'Ownership')),
-                             ('status', tx('Okuma durumu', 'Reading status'))]:
+            for key, name in filter_fields():
                 self.filter_labels[key].setText(name)
                 self.filter_widgets[key].setAccessibleName(name)
             for b in (self.filter_clear, self.clear_active):
@@ -424,8 +426,9 @@ class App(QMainWindow):
             w.blockSignals(True)
             w.clear()
             w.addItem(text('all'), '')
-            if key == 'stock':
-                choices = [(text('available'), 'available'), (text('borrowed'), 'borrowed')]
+            static_choices = filter_options(key)
+            if static_choices is not None:
+                choices = static_choices
             elif key == 'status':
                 choices = [(text(k), k) for k in ('unread', 'in_progress', 'read')]
             else:
@@ -471,7 +474,7 @@ class App(QMainWindow):
                     max(45, 140-nav.fontMetrics().horizontalAdvance(suffix))
                 )+suffix)
         key, name = self.scope
-        self.heading.setText(name if key in ('list', 'smart') else {'all': tx('Kütüphanem', 'My library'), 'favorites': tx('Favoriler', 'Favorites'), 'borrowed': text('borrowed'), 'read': text('read'), 'unread': text('unread'), 'in_progress': text('in_progress')}[key])
+        self.heading.setText(name if key in ('list', 'smart') else {'all': tx('Kütüphanem', 'My library'), 'favorites': tx('Favoriler', 'Favorites'), 'borrowed': text('borrowed'), 'borrowed_in': text('borrowed_in'), 'wishlist': text('wishlist'), 'read': text('read'), 'unread': text('unread'), 'in_progress': text('in_progress')}[key])
         self.list_delete.setVisible(key in ('list', 'smart'))
         self.smart_edit.setVisible(key == 'smart')
         self.update_navigation()
@@ -541,8 +544,18 @@ class App(QMainWindow):
             self.stack.setCurrentIndex(1)
             self._rendering_table = True
             self.table.setRowCount(len(self.shown))
+            loan_view = self.scope[0] in ('borrowed', 'borrowed_in')
+            headers = [tx('Kitap', 'Book'), tx('Yazar', 'Author'), tx('Kişi', 'Person'), tx('Ödünç tarihi', 'Loan date'), tx('İade tarihi', 'Due date'), tx('Sahiplik', 'Ownership')] if loan_view else [tx('Kitap', 'Book'), tx('Yazar', 'Author'), tx('Kategori', 'Category'), tx('Durum', 'Status'), tx('Dil', 'Language'), tx('Sahiplik', 'Ownership')]
+            self.table.setHorizontalHeaderLabels(headers)
             for r, b in enumerate(self.shown):
-                vals = [b.get('title', ''), b.get('author', ''), b.get('category', ''), text(b.get('reading_status', 'unread')), b.get('language', ''), text('available' if b.get('owned', True) else 'borrowed')]
+                if loan_view:
+                    loan = loan_of(b)
+                    due = date_caption(loan['due_date'])
+                    if overdue(b):
+                        due += ' · ' + tx('Gecikti', 'Overdue')
+                    vals = [b.get('title', ''), b.get('author', ''), loan['person'], date_caption(loan['date']), due, ownership_caption(ownership_of(b))]
+                else:
+                    vals = [b.get('title', ''), b.get('author', ''), b.get('category', ''), text(b.get('reading_status', 'unread')), b.get('language', ''), ownership_caption(ownership_of(b))]
                 for c, v in enumerate(vals):
                     item = QTableWidgetItem(str(v or '—'))
                     item.setToolTip(str(v or '—'))
@@ -580,7 +593,8 @@ class App(QMainWindow):
             self.filter_layout.removeWidget(cell)
             self.filter_layout.addWidget(cell, i // cols, i % cols)
         self.filter_layout.removeWidget(self.filter_clear)
-        self.filter_layout.addWidget(self.filter_clear, 5 // cols, 5 % cols, Qt.AlignBottom)
+        index = len(self.filter_cells)
+        self.filter_layout.addWidget(self.filter_clear, index // cols, index % cols, Qt.AlignBottom)
 
     def reflow(self):
         if self._closing or self._building:
@@ -651,7 +665,8 @@ class App(QMainWindow):
                 language=data['language'],
                 owned=data['owned'],
                 reading_status=data['reading_status'],
-                cover_path=data['cover']
+                cover_path=data['cover'],
+                ownership=data.get('ownership', ownership_of(data))
             )
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
@@ -693,8 +708,21 @@ class App(QMainWindow):
         m.addAction(text('edit_book'), lambda: BookDialog(self, b).exec())
         m.addAction(self.favorite_action_text(b), lambda: self.favorite(b))
         m.addAction(text('manage_lists'), lambda: self.manage_lists(b))
+        m.addAction(tx('Sahiplik ve ödünç', 'Ownership and loans'), lambda: self.manage_loan(b))
         m.addAction(tx('Sil', 'Delete'), lambda: self.delete_book(b))
         m.exec(pos)
+
+    def manage_loan(self, book):
+        dialog = LoanDialog(self, book)
+        if dialog.exec() == QDialog.DialogCode.Accepted and self.operation(lambda: self.db.update_book(book['id'], dialog.result_data)):
+            self.refresh()
+            self.statusBar().showMessage(tx('Sahiplik güncellendi.', 'Ownership updated.'), 3000)
+
+    def open_transfer_menu(self):
+        menu = QMenu(self)
+        menu.addAction(tx('CSV içe aktar', 'Import CSV'), lambda: import_csv(self))
+        menu.addAction(tx('CSV dışa aktar', 'Export CSV'), lambda: export_csv(self))
+        menu.exec(self.transfer_btn.mapToGlobal(self.transfer_btn.rect().topLeft()))
 
     def open_book(self, book):
         BookDetails(self, book).exec()

@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, mock
 from data_manager import JSONManager, filter_books, is_favorite
-from library_features import duplicates, valid_isbn, smart_matches
+from library_features import duplicates, valid_isbn, smart_matches, SCHEMA_VERSION
 
 
 class ExperienceTests(TestCase):
@@ -29,7 +29,7 @@ class ExperienceTests(TestCase):
         self.db.update_book('old', {'rating': 5})
         self.db.update_book('old', {'review': 'test'})
         current = json.loads(path.read_text())
-        self.assertEqual(current['schema_version'], 3)
+        self.assertEqual(current['schema_version'], SCHEMA_VERSION)
         self.assertEqual(current['extra'], 42)
         self.assertEqual(current['books'][0]['custom'], {'keep': True})
         self.assertEqual(json.loads(Path(str(path)+'.pre-3.2.bak').read_text()), legacy)
