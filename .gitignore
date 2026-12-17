@@ -1,22 +1,47 @@
-__pycache__/
-*.py[cod]
-*$py.class
+# Local library data
+/data/
 
-venv/
+# Python environments
 .venv/
+venv/
 env/
 bin/
 include/
 lib/
+
+# Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Test coverage
+.coverage
+htmlcov/
+
+# Local configuration
 config/
+database.ini
+.env
+.env.*
+
+# Logs and temporary files
+*.log
+.install_temp/
+wheels/
+
+# Build artifacts
+build/
+dist/
+output/
+*.egg-info/
+
+# Editor files
 .vscode/
 .idea/
-output/
 
-database.ini
-
+# Operating system files
 .DS_Store
 Thumbs.db
-
-data/covers/*
-!data/covers/.gitkeep
