@@ -3,10 +3,12 @@ from pathlib import Path
 import hashlib
 from PySide6.QtCore import Qt, QSize, QRectF, QVariantAnimation, QEasingCurve
 from PySide6.QtGui import QColor, QFont, QIcon, QImageReader, QPainter, QPen, QPixmap, QPainterPath
-from PySide6.QtWidgets import QWidget, QFrame, QVBoxLayout, QHBoxLayout, QGraphicsDropShadowEffect
+from PySide6.QtWidgets import QCheckBox, QWidget, QFrame, QVBoxLayout, QHBoxLayout, QGraphicsDropShadowEffect
 from assets_manager import ACCENT_COLOR
 from theme import PALETTES
 from modern_ui import tx, text, button, label, with_icon, ui_icon
+from library_features import rating_of
+from rating_stars import star_strip, rating_caption
 
 CARD_WIDTH = 180
 SLOT_WIDTH = CARD_WIDTH + 16
@@ -95,9 +97,10 @@ def cover_pixmap(book, size, theme):
 
 class BookCard(QWidget):
     """Responsive cover-first card; fixed slot keeps neighbours stable on hover."""
-    def __init__(self, book, theme, open_book, quick_menu=None, parent=None):
+    def __init__(self, book, theme, open_book, quick_menu=None, parent=None, selection_callback=None, selected=False):
         super().__init__(parent)
         self.book = book
+        self.selection_callback = selection_callback
         self.theme = theme
         self.setObjectName('cardSlot')
         self.setAttribute(Qt.WA_StyledBackground, True)
@@ -122,17 +125,21 @@ class BookCard(QWidget):
         lay.setSpacing(5)
         self.cover = button(
             '',
-            lambda: open_book(book),
+            lambda: self.open_or_select(open_book, book),
             'coverButton',
-            tx('Kitap detaylarını aç', 'Open book details')
+            tx('Kitabı seç', 'Select book') if selection_callback is not None else tx('Kitap detaylarını aç', 'Open book details')
         )
         lay.addWidget(self.cover)
-        self.title = button('', lambda: open_book(book), 'bookTitleButton', book.get('title') or text('no_title'))
+        self.title = button('', lambda: self.open_or_select(open_book, book), 'bookTitleButton', book.get('title') or text('no_title'))
         self.title.setFixedHeight(36)
         lay.addWidget(self.title)
         self.author = label('', 'muted')
         self.author.setToolTip(book.get('author', ''))
         lay.addWidget(self.author)
+        self.rating_label = label('', 'cardRating')
+        self.rating_label.setFixedHeight(15)
+        self.update_rating()
+        lay.addWidget(self.rating_label)
         lay.addStretch()
         row = QHBoxLayout()
         row.setSpacing(3)
@@ -144,7 +151,13 @@ class BookCard(QWidget):
         tag.setStyleSheet(f'color:{colors.get(status,colors["unread"])}; background:transparent; font-size:11px;')
         row.addWidget(tag)
         row.addStretch()
-        if quick_menu:
+        if selection_callback is not None:
+            self.select_check = QCheckBox()
+            self.select_check.setAccessibleName(tx('Kitabı seç', 'Select book'))
+            self.select_check.setChecked(selected)
+            self.select_check.toggled.connect(lambda checked: selection_callback(book['id'], checked))
+            row.addWidget(self.select_check)
+        if quick_menu and selection_callback is None:
             more = with_icon(
                 button('', role='bookMenuButton', tip=tx('Kitap işlemleri', 'Book actions')),
                 'more',
@@ -158,8 +171,25 @@ class BookCard(QWidget):
         lay.addLayout(row)
         self.set_card_width(CARD_WIDTH)
 
+    def open_or_select(self, callback, book):
+        if self.selection_callback is not None:
+            self.select_check.toggle()
+        else:
+            callback(book)
+
+    def update_rating(self):
+        value = rating_of(self.book)
+        self.rating_label.setVisible(value > 0)
+        self.rating_label.setToolTip(rating_caption(value))
+        self.rating_label.setAccessibleName(rating_caption(value))
+        if value:
+            self.rating_label.setPixmap(star_strip(value, self.theme, size=13))
+        else:
+            self.rating_label.clear()
+
     def update_preferences(self, theme):
         self.theme = theme
+        self.update_rating()
         self._anim.stop()
         self._hovered = False
         self._lift(0.0)
@@ -171,7 +201,9 @@ class BookCard(QWidget):
             status = 'unread'
         self.status_tag.setText('●  '+text(status))
         self.status_tag.setStyleSheet(f'color:{colors[status]}; background:transparent; font-size:11px;')
-        tip = tx('Kitap detaylarını aç', 'Open book details')
+        tip = tx('Kitabı seç', 'Select book') if self.selection_callback is not None else tx('Kitap detaylarını aç', 'Open book details')
+        if self.selection_callback is not None:
+            self.select_check.setAccessibleName(tip)
         self.cover.setToolTip(tip)
         self.cover.setAccessibleName(tip)
         if self.more is not None:
@@ -189,7 +221,8 @@ class BookCard(QWidget):
         self._width = width
         cover_w = width-22
         cover_h = round(cover_w*1.32)
-        height = cover_h+112
+        # Reserve a consistent rating row, even for unrated books.
+        height = cover_h + 142
         self.setFixedSize(width+16, height+16)
         self.card.setFixedSize(width, height)
         size = QSize(cover_w, cover_h)

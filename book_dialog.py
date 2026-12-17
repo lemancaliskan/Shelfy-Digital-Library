@@ -1,10 +1,12 @@
 """Book creation and editing dialog."""
 from pathlib import Path
-from PySide6.QtCore import QSize
+from PySide6.QtCore import QSize, QTemporaryDir
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QGridLayout, QFormLayout,
-    QLabel, QLineEdit, QComboBox, QFileDialog, QScrollArea, QWidget, QFrame, QSizePolicy)
+    QApplication, QLabel, QLineEdit, QComboBox, QFileDialog, QScrollArea, QWidget, QFrame, QSizePolicy)
 from modern_ui import tx, text, label, button, combo, set_combo, themed_scroll, divider, dialog_footer, localized_notice
 from book_card import cover_pixmap
+from library_features import valid_isbn, duplicates
+from modern_ui import confirm_delete
 
 
 class BookDialog(QDialog):
@@ -12,6 +14,9 @@ class BookDialog(QDialog):
         super().__init__(parent)
         self.parent_app = parent
         self.book = book or {}
+        self.add_another = False
+        self.cover_temp = None
+        self.setAcceptDrops(True)
         self.setWindowTitle(text('edit_book' if book else 'add_new_book'))
         self.resize(680, 630)
         root = QVBoxLayout(self)
@@ -57,9 +62,9 @@ class BookDialog(QDialog):
         info_l.setSpacing(9)
         info_l.addWidget(label(tx('Kitap bilgileri', 'Book information'), 'section'))
         field('title', tx('Kitap adı *', 'Book title *'), 0, 0)
-        field('author', tx('Yazar *', 'Author *'), 0, 1)
+        field('author', tx('Yazar *', 'Author *'), 0, 1, parent.values('author'))
         field('isbn', 'ISBN', 1, 0)
-        field('publisher', tx('Yayınevi', 'Publisher'), 1, 1)
+        field('publisher', tx('Yayınevi', 'Publisher'), 1, 1, parent.values('publisher'))
         field('year', tx('Basım yılı', 'Publication year'), 2, 0)
         field('language', tx('Dil', 'Language'), 2, 1, parent.values('language'))
         cat = field('category', tx('Kategori', 'Category'), 3, 0, parent.values('category'))
@@ -108,14 +113,16 @@ class BookDialog(QDialog):
         cover_row.addWidget(self.preview)
         right = QVBoxLayout()
         self.cover = QLineEdit('' if self.book.get('cover') == 'default' else self.book.get('cover', ''))
+        self.cover.setAcceptDrops(False)
         self.cover.setPlaceholderText(tx('Yerel dosya veya https:// adresi', 'Local file or https:// address'))
         right.addWidget(self.cover)
         picks = QHBoxLayout()
         picks.addWidget(button(text('browse'), self.browse))
+        picks.addWidget(button(tx('Yapıştır', 'Paste'), self.paste_cover))
         picks.addWidget(button(tx('Kaldır', 'Remove'), self.cover.clear))
         right.addLayout(picks)
         right.addWidget(label(
-            tx('URL yalnızca kaydederken indirilir.', 'URLs are downloaded only when saving.'),
+            tx('Görseli sürükleyebilir veya panodan yapıştırabilirsin. URL kaydederken indirilir.', 'Drop an image or paste from the clipboard. URLs download on save.'),
             'muted',
             True
         ))
@@ -125,11 +132,20 @@ class BookDialog(QDialog):
         body.addStretch()
         self.cover.textChanged.connect(self.update_preview)
         self.fields['title'].textChanged.connect(self.update_preview)
-        self.fields['author'].textChanged.connect(self.update_preview)
+        self.fields['author'].currentTextChanged.connect(self.update_preview)
         self.update_preview()
         root.addWidget(divider())
-        root.addLayout(dialog_footer(text('cancel'), self.reject, text('save'), self.save))
+        footer = dialog_footer(text('cancel'), self.reject, text('save'), self.save)
+        if not book:
+            footer.insertWidget(0, button(tx('Kaydet ve yeni ekle', 'Save and add another'), self.save_another))
+        root.addLayout(footer)
         self.fields['title'].setFocus()
+
+    def done(self, result):
+        super().done(result)
+        if self.cover_temp is not None:
+            self.cover_temp.remove()
+            self.cover_temp = None
 
     def browse(self):
         path, _ = QFileDialog.getOpenFileName(
@@ -141,9 +157,42 @@ class BookDialog(QDialog):
         if path:
             self.cover.setText(path)
 
+    def dragEnterEvent(self, event):
+        mime = event.mimeData()
+        if mime.hasUrls() and any(url.isLocalFile() and Path(url.toLocalFile()).suffix.lower() in ('.jpg', '.jpeg', '.png', '.webp', '.bmp') for url in mime.urls()):
+            event.acceptProposedAction()
+
+    def dropEvent(self, event):
+        for url in event.mimeData().urls():
+            path = Path(url.toLocalFile())
+            if url.isLocalFile() and path.is_file() and path.suffix.lower() in ('.jpg', '.jpeg', '.png', '.webp', '.bmp'):
+                self.cover.setText(str(path))
+                event.acceptProposedAction()
+                return
+
+    def paste_cover(self):
+        image = QApplication.clipboard().image()
+        if image.isNull():
+            localized_notice(self, text('warning'), tx('Panoda görsel yok.', 'No image in clipboard.'))
+            return
+        if self.cover_temp is None:
+            self.cover_temp = QTemporaryDir()
+        path = Path(self.cover_temp.path()) / 'clipboard.png'
+        if not self.cover_temp.isValid() or not image.save(str(path)):
+            localized_notice(self, text('error'), tx('Görsel kaydedilemedi.', 'Unable to save image.'))
+            return
+        self.cover.setText(str(path))
+        self.update_preview()
+
+    def save_another(self):
+        self.add_another = True
+        self.save()
+        if not self.result():
+            self.add_another = False
+
     def update_preview(self):
         self.preview.setPixmap(cover_pixmap(
-            {'cover': self.cover.text().strip(), 'title': self.fields['title'].text(), 'author': self.fields['author'].text()},
+            {'cover': self.cover.text().strip(), 'title': self.fields['title'].text(), 'author': self.fields['author'].currentText()},
             QSize(74, 104),
             self.parent_app.theme
         ))
@@ -172,6 +221,11 @@ class BookDialog(QDialog):
         )
         if d['cover'] != 'default' and not d['cover'].startswith(('https://', 'http://')) and not Path(d['cover']).is_file():
             localized_notice(self, text('warning'), tx('Kapak dosyası bulunamadı.', 'Cover file not found.'))
+            return
+        if not valid_isbn(d['isbn']) and not confirm_delete(self, text('warning'), tx('ISBN geçerli görünmüyor. Yine de kaydedilsin mi?', 'ISBN appears invalid. Save anyway?'), tx('Yine de kaydet', 'Save anyway')):
+            return
+        matches = duplicates(self.parent_app.db.get_all_books(), d, self.book.get('id'))
+        if matches and not confirm_delete(self, tx('Benzer kitap', 'Possible duplicate'), tx('Aynı ISBN veya kitap adı ve yazar mevcut. Yine de kaydedilsin mi?', 'A matching ISBN or title and author exists. Save anyway?'), tx('Yine de kaydet', 'Save anyway')):
             return
         if self.parent_app.save_book(d, self.book.get('id')):
             self.accept()
