@@ -7,7 +7,8 @@ import shutil
 import sys
 import tempfile
 from reading_features import apply_reading, reading_of
-from library_features import APP_VERSION, SCHEMA_VERSION, canonical, smart_matches, validate_rules
+from collection_features import ownership_of, ownership_changes, loan_of, overdue, preview_catalog
+from library_features import APP_VERSION, SCHEMA_VERSION, canonical, isbn_key, rating_of, smart_matches, validate_rules
 
 
 def normalize(value):
@@ -24,30 +25,45 @@ def filter_books(books, *, scope=("all", ""), query="", filters=None, sort_by="s
     """Filter and sort display records without modifying the source records."""
     filters = filters or {}
     kind, name = scope
-    query = normalize(query.strip())
-    searchable = ("title", "author", "isbn", "publisher", "category", "subcategory", "language")
+    query = canonical(query.strip())
+    searchable = ("title", "author", "isbn", "publisher", "category", "subcategory", "language", "summary", "review")
 
     def matches(book):
         status = book.get("reading_status", "unread")
-        owned = book.get("owned", True)
+        state = ownership_of(book)
         if kind in ("read", "unread", "in_progress") and status != kind:
             return False
         if kind == "favorites" and not is_favorite(book):
             return False
-        if kind == "borrowed" and owned:
+        if kind in ("borrowed", "borrowed_in", "wishlist") and state != {"borrowed": "loaned_out", "borrowed_in": "borrowed_in", "wishlist": "wishlist"}[kind]:
             return False
         if kind == "smart" and not smart_matches(book, smart_rules or {}):
             return False
         if kind == "list" and name not in book.get("lists", []):
             return False
-        if query and not any(query in normalize(book.get(field)) for field in searchable):
-            return False
+        if query:
+            haystack = " ".join(canonical(book.get(field)) for field in searchable)
+            haystack += " " + canonical(loan_of(book)["person"]) + " " + isbn_key(book.get('isbn')).lower()
+            if not all(term in haystack for term in query.split()):
+                return False
         for field in ("category", "subcategory", "language"):
             if filters.get(field) and filters[field] != book.get(field):
                 return False
-        if filters.get("stock") and owned != (filters["stock"] == "available"):
+        if filters.get("stock") and state != {"available": "owned", "borrowed": "loaned_out"}.get(filters["stock"], filters["stock"]):
             return False
         if filters.get("status") and status != filters["status"]:
+            return False
+        if filters.get('author') and book.get('author') != filters['author']:
+            return False
+        reading = reading_of(book) if filters.get('format') or filters.get('pages') else {}
+        if filters.get('format') and reading['format'] != filters['format']:
+            return False
+        if filters.get('rating') and rating_of(book) != int(filters['rating']):
+            return False
+        pages = reading.get('total_pages', 0)
+        if filters.get('pages') and not {'unknown': pages == 0, 'short': 0 < pages <= 200, 'medium': 200 < pages <= 400, 'long': pages > 400}.get(filters['pages'], False):
+            return False
+        if filters.get('loan_due') == 'overdue' and not overdue(book):
             return False
         return True
 
@@ -56,6 +72,15 @@ def filter_books(books, *, scope=("all", ""), query="", filters=None, sort_by="s
         results.reverse()
     elif sort_by in ("sort_az", "sort_za"):
         results.sort(key=lambda book: normalize(book.get("title")), reverse=sort_by == "sort_za")
+    elif sort_by in ('sort_author', 'sort_rating', 'sort_pages', 'sort_due'):
+        if sort_by == 'sort_author':
+            results.sort(key=lambda b: (not bool(b.get('author')), normalize(b.get('author'))))
+        elif sort_by == 'sort_rating':
+            results.sort(key=rating_of, reverse=True)
+        elif sort_by == 'sort_pages':
+            results.sort(key=lambda b: reading_of(b)['total_pages'], reverse=True)
+        else:
+            results.sort(key=lambda b: (loan_of(b)['due_date'] or '9999-12-31') if ownership_of(b) in ('loaned_out', 'borrowed_in') else '9999-12-31')
     return results
 
 
@@ -100,6 +125,8 @@ class JSONManager:
                 raise ValueError('Invalid deleted book history.')
         for book in data['books']:
             reading_of(book)
+            ownership_of(book)
+            loan_of(book)
         if not isinstance(data.get('reading_goals', {}), dict):
             raise ValueError('Invalid reading goals.')
         data.setdefault('reading_goals', {})
@@ -121,7 +148,7 @@ class JSONManager:
             if os.path.exists(self.db_path):
                 previous = self._load_data()
                 if previous.get('schema_version', 1) < SCHEMA_VERSION:
-                    migration_backup = self.db_path + ('.pre-3.2.bak' if previous.get('schema_version', 1) == 1 else '.pre-3.3.bak')
+                    migration_backup = self.db_path + {1: '.pre-3.2.bak', 2: '.pre-3.3.bak', 3: '.pre-3.4.bak'}[previous.get('schema_version', 1)]
                     if not os.path.exists(migration_backup):
                         shutil.copy2(self.db_path, migration_backup)
                 shutil.copy2(self.db_path, self.db_path + '.bak')
@@ -171,6 +198,7 @@ class JSONManager:
             "lists": []
         }
 
+        new_book.update(ownership_changes(new_book, {'ownership': details.get('ownership', ownership_of(new_book)), 'loan': details.get('loan', {})}))
         for key in ('rating', 'summary', 'review', 'notes', 'quotes'):
             if key in details:
                 new_book[key] = details[key]
@@ -282,6 +310,7 @@ class JSONManager:
         for i, book in enumerate(data['books']):
             if book['id'] == book_id:
                 updated_data = dict(updated_data)
+                updated_data.update(ownership_changes(book, updated_data))
                 reading_changes = apply_reading(book, updated_data)
                 updated_data.pop('reading_update', None)
                 updated_data.update(reading_changes)
@@ -394,6 +423,19 @@ class JSONManager:
             data['reading_goals'].pop(period, None)
         self._save_data(data)
         return True
+
+    def import_catalog(self, path, approved_rows):
+        """Revalidate the source and commit all approved records in one write."""
+        data = self._load_data()
+        accepted, _ = preview_catalog(path, data['books'])
+        # Compare normalized rows rather than generated IDs.
+        strip_id = lambda rows: [(line, {k: v for k, v in book.items() if k != 'id'}) for line, book in rows]
+        if strip_id(accepted) != strip_id(approved_rows):
+            raise ValueError('CSV or library changed; preview again / CSV veya kütüphane değişti; yeniden önizleyin.')
+        if accepted:
+            data['books'].extend(book for _, book in accepted)
+            self._save_data(data)
+        return len(accepted)
 
     def get_all_books(self):
         data = self._load_data()

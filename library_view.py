@@ -8,12 +8,13 @@ from theme import ROOT
 from modern_ui import tx, text, label, button, combo, set_combo, ui_icon, with_icon, divider
 from book_card import GRID_GAP
 from translations import get_language
+from collection_management_ui import SORT_KEYS, filter_fields
 
 
 def build_sidebar(self):
     side = QFrame()
     side.setObjectName('sidebar')
-    side.setFixedWidth(224)
+    side.setMinimumWidth(0)
     sl = QVBoxLayout(side)
     sl.setContentsMargins(16, 16, 16, 14)
     sl.setSpacing(5)
@@ -36,15 +37,15 @@ def build_sidebar(self):
     self.library_label = label(tx('KÜTÜPHANE', 'LIBRARY'), 'eyebrow')
     sl.addWidget(self.library_label)
     self.nav = {}
-    for key, caption in [('all', tx('Tüm kitaplar', 'All books')), ('in_progress', text('in_progress')), ('unread', text('unread')), ('read', text('read')), ('favorites', tx('Favoriler', 'Favorites')), ('borrowed', text('borrowed'))]:
+    for key, caption in [('all', tx('Tüm kitaplar', 'All books')), ('in_progress', text('in_progress')), ('unread', text('unread')), ('read', text('read')), ('favorites', tx('Favoriler', 'Favorites')), ('wishlist', text('wishlist')), ('borrowed_in', text('borrowed_in')), ('borrowed', text('borrowed'))]:
         b = with_icon(button(caption, lambda checked=False, k=key: self.select_scope(k), 'nav'), key, self.theme)
         b.setCheckable(True)
-        b.setFixedHeight(38)
+        b.setFixedHeight(34)
         sl.addWidget(b)
         self.nav[(key, '')] = b
     self.insights_btn = with_icon(button(tx('Okuma istatistikleri', 'Reading insights'), self.open_insights, 'nav'), 'insights', self.theme)
     self.insights_btn.setCheckable(True)
-    self.insights_btn.setFixedHeight(38)
+    self.insights_btn.setFixedHeight(34)
     sl.addWidget(self.insights_btn)
     sl.addSpacing(8)
     row = QHBoxLayout()
@@ -91,6 +92,9 @@ def build_sidebar(self):
     self.card_prefs_btn = with_icon(button(tx('Kart görünümü', 'Card appearance'), self.open_card_preferences, 'nav'), 'appearance', self.theme, size=16)
     self.card_prefs_btn.setFixedHeight(30)
     sl.addWidget(self.card_prefs_btn)
+    self.transfer_btn = with_icon(button(tx('CSV aktarımı', 'CSV transfer'), self.open_transfer_menu, 'nav'), 'transfer', self.theme, size=16)
+    self.transfer_btn.setFixedHeight(30)
+    sl.addWidget(self.transfer_btn)
     prefs = QHBoxLayout()
     prefs.setSpacing(6)
     theme_name = tx('Açık tema', 'Light theme') if self.theme == 'Dark' else tx('Koyu tema', 'Dark theme')
@@ -127,7 +131,15 @@ def build_sidebar(self):
     footer.addWidget(self.footer_version)
     sl.addLayout(footer)
     self.update_footer()
-    return side
+    shell = QScrollArea()
+    shell.setObjectName('sidebarScroll')
+    shell.viewport().setObjectName('sidebarViewport')
+    shell.viewport().setAttribute(Qt.WA_StyledBackground, True)
+    shell.setWidgetResizable(True)
+    shell.setFixedWidth(224)
+    shell.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+    shell.setWidget(side)
+    return shell
 
 
 def build_main_area(self):
@@ -204,10 +216,10 @@ def build_toolbar(self, ml):
     self.search_action = self.search.addAction(ui_icon('search', self.theme), QLineEdit.LeadingPosition)
     self.search.setClearButtonEnabled(True)
     self.search.setAccessibleName(text('search_placeholder'))
-    self.search.setToolTip(tx('Kitap, yazar, ISBN, yayınevi (Ctrl+F)', 'Title, author, ISBN, publisher (Ctrl+F)'))
+    self.search.setToolTip(tx('Kitap, yazar, ISBN, yayınevi, özet veya ödünç kişi (Ctrl+F)', 'Title, author, ISBN, publisher, summary or loan contact (Ctrl+F)'))
     self.search.textChanged.connect(self.search_changed)
     toolbar.addWidget(self.search, 1)
-    self.sort_combo = combo([(text(k), k) for k in ('sort_newest', 'sort_oldest', 'sort_az', 'sort_za')])
+    self.sort_combo = combo([(text(k), k) for k in SORT_KEYS])
     set_combo(self.sort_combo, self.sort)
     self.sort_combo.setAccessibleName(text('sort_by'))
     self.sort_combo.setObjectName('sortControl')
@@ -269,7 +281,7 @@ def build_filters(self, ml):
     fl.setSpacing(8)
     self.filter_widgets = {}
     self.filter_labels = {}
-    for i, (key, name) in enumerate([('category', text('category')), ('subcategory', tx('Alt kategori', 'Subcategory')), ('language', tx('Dil', 'Language')), ('stock', tx('Sahiplik', 'Ownership')), ('status', tx('Okuma durumu', 'Reading status'))]):
+    for i, (key, name) in enumerate(filter_fields()):
         cell = QWidget()
         l = QVBoxLayout(cell)
         l.setContentsMargins(0, 0, 0, 0)
@@ -282,13 +294,14 @@ def build_filters(self, ml):
         w.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         w.setAccessibleName(name)
         l.addWidget(w)
-        fl.addWidget(cell, 0, i)
+        fl.addWidget(cell, i // 3, i % 3)
         self.filter_cells.append(cell)
         self.filter_widgets[key] = w
         w.currentIndexChanged.connect(lambda ix, k=key: self.filter_changed(k))
     clear = button(tx('Temizle', 'Clear'), self.clear_filters, 'quiet')
     self.filter_clear = clear
-    fl.addWidget(clear, 0, 5, Qt.AlignBottom)
+    index = len(self.filter_cells)
+    fl.addWidget(clear, index // 3, index % 3, Qt.AlignBottom)
     ml.addWidget(self.filter_panel)
     self.filter_panel.setVisible(self.filters_expanded)
     ml.addSpacing(2)

@@ -6,6 +6,8 @@ from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QGridLayout, Q
 from modern_ui import tx, text, label, button, combo, set_combo, themed_scroll, divider, dialog_footer, localized_notice
 from book_card import cover_pixmap
 from library_features import valid_isbn, duplicates
+from collection_features import ownership_of
+from collection_management_ui import ownership_options
 from modern_ui import confirm_delete
 
 
@@ -94,8 +96,9 @@ class BookDialog(QDialog):
         statuses = [(text(k), k) for k in ('unread', 'in_progress', 'read')]
         self.status = combo(statuses)
         set_combo(self.status, self.book.get('reading_status', 'unread'))
-        self.stock = combo([(text('available'), True), (text('borrowed'), False)])
-        set_combo(self.stock, self.book.get('owned', True))
+        self.stock = combo(ownership_options())
+        initial_stock = ownership_of(self.book) if book else {'wishlist': 'wishlist', 'borrowed_in': 'borrowed_in', 'borrowed': 'loaned_out'}.get(parent.scope[0], 'owned')
+        set_combo(self.stock, initial_stock)
         form = QFormLayout()
         form.addRow(text('reading_status').capitalize(), self.status)
         form.addRow(text('stock_status').capitalize(), self.stock)
@@ -215,7 +218,8 @@ class BookDialog(QDialog):
             return
         d['year'] = int(d['year']) if d['year'] else None
         d.update(
-            owned=self.stock.currentData(),
+            ownership=self.stock.currentData(),
+            owned=self.stock.currentData() == 'owned',
             reading_status=self.status.currentData(),
             cover=self.cover.text().strip() or 'default'
         )
