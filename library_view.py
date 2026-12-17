@@ -1,0 +1,362 @@
+"""Build the library sidebar, header, filters and result views."""
+from PySide6.QtCore import Qt, QSize
+from PySide6.QtGui import QPixmap, QShortcut, QKeySequence
+from PySide6.QtWidgets import (QWidget, QFrame, QVBoxLayout, QHBoxLayout, QGridLayout,
+    QLineEdit, QScrollArea, QLabel, QTableWidget, QHeaderView, QAbstractItemView,
+    QStackedWidget, QSizePolicy, QLayout, QComboBox)
+from theme import ROOT
+from modern_ui import tx, text, label, button, combo, set_combo, ui_icon, with_icon, divider
+from book_card import GRID_GAP
+from translations import get_language
+
+
+def build_sidebar(self):
+    side = QFrame()
+    side.setObjectName('sidebar')
+    side.setFixedWidth(224)
+    sl = QVBoxLayout(side)
+    sl.setContentsMargins(16, 16, 16, 14)
+    sl.setSpacing(5)
+    # Brand artwork: transparent PNG, shared by both themes.
+    logo = QLabel()
+    logo.setObjectName('brandLogo')
+    logo.setAccessibleName('Shelfy')
+    logo.setAlignment(Qt.AlignCenter)
+    logo.setFixedHeight(64)
+    brand = QPixmap(str(ROOT/'assets'/'logo.png'))
+    if not brand.isNull():
+        ratio = max(1.0, self.devicePixelRatioF())
+        brand = brand.scaled(QSize(round(162*ratio), round(54*ratio)), Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        brand.setDevicePixelRatio(ratio)
+        logo.setPixmap(brand)
+    else:
+        logo.setText('Shelfy')
+    sl.addWidget(logo)
+    sl.addSpacing(6)
+    self.library_label = label(tx('KÜTÜPHANE', 'LIBRARY'), 'eyebrow')
+    sl.addWidget(self.library_label)
+    self.nav = {}
+    for key, caption in [('all', tx('Tüm kitaplar', 'All books')), ('in_progress', text('in_progress')), ('unread', text('unread')), ('read', text('read')), ('favorites', tx('Favoriler', 'Favorites')), ('borrowed', text('borrowed'))]:
+        b = with_icon(button(caption, lambda checked=False, k=key: self.select_scope(k), 'nav'), key, self.theme)
+        b.setCheckable(True)
+        b.setFixedHeight(38)
+        sl.addWidget(b)
+        self.nav[(key, '')] = b
+    sl.addSpacing(8)
+    row = QHBoxLayout()
+    row.setSpacing(4)
+    self.collections_toggle = button(
+        tx('KOLEKSİYONLAR', 'COLLECTIONS'),
+        self.toggle_collections,
+        'collectionToggle',
+        tx('Koleksiyonları aç/kapat', 'Expand or collapse collections')
+    )
+    self.collections_toggle.setLayoutDirection(Qt.RightToLeft)
+    self.collections_toggle.setFixedHeight(28)
+    self.update_collections_toggle_icon()
+    row.addWidget(self.collections_toggle, 1)
+    plus = with_icon(
+        button('', self.create_list, 'smallIcon', tx('Yeni koleksiyon (Ctrl+L)', 'New collection (Ctrl+L)')),
+        'plus',
+        self.theme,
+        size=13
+    )
+    plus.setFixedSize(26, 28)
+    row.addWidget(plus)
+    self.collection_add = plus
+    sl.addLayout(row)
+    self.list_scroll = QScrollArea()
+    self.list_scroll.setObjectName("collectionScroll")
+    self.list_scroll.viewport().setObjectName("listViewport")
+    self.list_scroll.viewport().setAttribute(Qt.WA_StyledBackground, True)
+    self.list_scroll.setWidgetResizable(True)
+    self.list_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+    self.list_scroll.setMinimumHeight(0)
+    self.list_scroll.setMaximumHeight(150)
+    self.list_body = QWidget()
+    self.list_body.setObjectName("listBody")
+    self.list_body.setAttribute(Qt.WA_StyledBackground, True)
+    self.list_layout = QVBoxLayout(self.list_body)
+    self.list_layout.setContentsMargins(0, 0, 0, 0)
+    self.list_layout.setSpacing(4)
+    self.list_scroll.setWidget(self.list_body)
+    self.list_scroll.setVisible(self.collections_expanded)
+    sl.addWidget(self.list_scroll, 1)
+    sl.addStretch(2)
+    sl.addWidget(divider())
+    prefs = QHBoxLayout()
+    prefs.setSpacing(6)
+    theme_name = tx('Açık tema', 'Light theme') if self.theme == 'Dark' else tx('Koyu tema', 'Dark theme')
+    theme_btn = with_icon(
+        button('', self.toggle_theme, 'prefButton', theme_name),
+        'sun' if self.theme == 'Dark' else 'moon',
+        self.theme,
+        size=17
+    )
+    theme_btn.setFixedSize(78, 34)
+    prefs.addWidget(theme_btn)
+    self.theme_btn = theme_btn
+    theme_btn.setToolTip('')
+    lang_btn = with_icon(
+        button('EN' if get_language() == 'TR' else 'TR', self.toggle_language, 'prefButton', tx('English arayüz', 'Türkçe interface')),
+        'language',
+        self.theme,
+        size=17
+    )
+    lang_btn.setFixedSize(78, 34)
+    prefs.addWidget(lang_btn)
+    self.lang_btn = lang_btn
+    lang_btn.setToolTip('')
+    prefs.addStretch()
+    sl.addLayout(prefs)
+    footer = QVBoxLayout()
+    footer.setContentsMargins(0, 2, 0, 0)
+    footer.setSpacing(3)
+    self.footer_brand = label('', 'footerBrand')
+    self.footer_brand.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+    self.footer_version = label('', 'version')
+    self.footer_version.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+    footer.addWidget(self.footer_brand)
+    footer.addWidget(self.footer_version)
+    sl.addLayout(footer)
+    self.update_footer()
+    return side
+
+
+def build_main_area(self):
+    main = QWidget()
+    main.setObjectName('canvas')
+    ml = QVBoxLayout(main)
+    ml.setContentsMargins(24, 20, 24, 14)
+    ml.setSpacing(9)
+    build_header(self, ml)
+    build_toolbar(self, ml)
+    build_filters(self, ml)
+    build_results(self, ml)
+    return main
+
+
+def build_header(self, ml):
+    # Header: title + a quiet, compact textual library summary. No metric tiles.
+    top = QHBoxLayout()
+    top.setSpacing(16)
+    title_area = QVBoxLayout()
+    title_area.setSpacing(3)
+    self.heading = label('', 'heading')
+    self.heading.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+    title_area.addWidget(self.heading)
+    stats = QHBoxLayout()
+    stats.setContentsMargins(0, 0, 0, 0)
+    stats.setSpacing(9)
+    self.metrics = {}
+    self.metric_captions = {}
+    for i, (k, caption) in enumerate([('all', tx('kitap', 'books')), ('in_progress', tx('okunuyor', 'reading')), ('read', tx('okundu', 'read')), ('unread', tx('okunacak', 'to read'))]):
+        if i:
+            dot = label('·', 'headerDot')
+            stats.addWidget(dot)
+        metric = with_icon(
+            button('', lambda checked=False, key=k: self.select_metric(key), 'headerMetric', caption),
+            k,
+            self.theme,
+            size=14
+        )
+        metric.setCheckable(True)
+        metric.setFixedHeight(25)
+        metric.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        self.metrics[k] = metric
+        self.metric_captions[k] = caption
+        stats.addWidget(metric)
+    stats.addStretch(1)
+    title_area.addLayout(stats)
+    top.addLayout(title_area, 1)
+    add = with_icon(
+        button(text('add_book'), self.add_book, 'primary', tx('Kitap ekle (Ctrl+N)', 'Add book (Ctrl+N)')),
+        'plus',
+        self.theme,
+        True,
+        size=17
+    )
+    add.setFixedHeight(40)
+    add.setMinimumWidth(116)
+    top.addWidget(add, 0, Qt.AlignTop)
+    self.add_btn = add
+    ml.addLayout(top)
+    ml.addSpacing(4)
+
+
+def build_toolbar(self, ml):
+    # One toolbar row, directly on the canvas, no surrounding box or nested cards.
+    toolbar = QHBoxLayout()
+    toolbar.setContentsMargins(0, 0, 0, 0)
+    toolbar.setSpacing(10)
+    self.search = QLineEdit(self.query)
+    self.search.setObjectName('librarySearch')
+    self.search.setFixedHeight(40)
+    self.search.setMinimumWidth(126)
+    self.search.setPlaceholderText(tx('Kütüphanende ara…', 'Search your library…'))
+    self.search_action = self.search.addAction(ui_icon('search', self.theme), QLineEdit.LeadingPosition)
+    self.search.setClearButtonEnabled(True)
+    self.search.setAccessibleName(text('search_placeholder'))
+    self.search.setToolTip(tx('Kitap, yazar, ISBN, yayınevi (Ctrl+F)', 'Title, author, ISBN, publisher (Ctrl+F)'))
+    self.search.textChanged.connect(self.search_changed)
+    toolbar.addWidget(self.search, 1)
+    self.sort_combo = combo([(text(k), k) for k in ('sort_newest', 'sort_oldest', 'sort_az', 'sort_za')])
+    set_combo(self.sort_combo, self.sort)
+    self.sort_combo.setAccessibleName(text('sort_by'))
+    self.sort_combo.setObjectName('sortControl')
+    self.sort_combo.setFixedHeight(40)
+    self.sort_combo.setMinimumWidth(132)
+    self.sort_combo.currentIndexChanged.connect(self.sort_changed)
+    toolbar.addWidget(self.sort_combo)
+    self.filter_toggle = button(
+        '',
+        role='filterToggle',
+        tip=tx('Filtreleri aç/kapat', 'Expand or collapse filters')
+    )
+    self.filter_toggle.setLayoutDirection(Qt.RightToLeft)
+    self.filter_toggle.setCheckable(True)
+    self.filter_toggle.setChecked(self.filters_expanded)
+    self.filter_toggle.setFixedHeight(40)
+    self.filter_toggle.setMinimumWidth(102)
+    self.filter_toggle.toggled.connect(self.toggle_filters)
+    toolbar.addWidget(self.filter_toggle)
+    tool_sep = QFrame()
+    tool_sep.setObjectName('toolSeparator')
+    tool_sep.setFixedSize(1, 24)
+    toolbar.addWidget(tool_sep)
+    group = QFrame()
+    group.setObjectName('viewGroup')
+    group.setFixedHeight(40)
+    gl = QHBoxLayout(group)
+    gl.setContentsMargins(3, 3, 3, 3)
+    gl.setSpacing(2)
+    self.grid_btn = with_icon(
+        button('', lambda: self.set_view('grid'), 'viewToggle', tx('Kapak görünümü', 'Cover view')),
+        'grid',
+        self.theme,
+        size=18
+    )
+    self.grid_btn.setCheckable(True)
+    self.grid_btn.setFixedSize(34, 34)
+    gl.addWidget(self.grid_btn)
+    self.table_btn = with_icon(
+        button('', lambda: self.set_view('table'), 'viewToggle', tx('Tablo görünümü', 'Table view')),
+        'table',
+        self.theme,
+        size=18
+    )
+    self.table_btn.setCheckable(True)
+    self.table_btn.setFixedSize(34, 34)
+    gl.addWidget(self.table_btn)
+    toolbar.addWidget(group)
+    ml.addLayout(toolbar)
+
+
+def build_filters(self, ml):
+    self.filter_panel = QFrame()
+    self.filter_panel.setObjectName('filterSurface')
+    fl = QGridLayout(self.filter_panel)
+    self.filter_layout = fl
+    self.filter_cells = []
+    fl.setContentsMargins(10, 9, 10, 9)
+    fl.setSpacing(8)
+    self.filter_widgets = {}
+    self.filter_labels = {}
+    for i, (key, name) in enumerate([('category', text('category')), ('subcategory', tx('Alt kategori', 'Subcategory')), ('language', tx('Dil', 'Language')), ('stock', tx('Sahiplik', 'Ownership')), ('status', tx('Okuma durumu', 'Reading status'))]):
+        cell = QWidget()
+        l = QVBoxLayout(cell)
+        l.setContentsMargins(0, 0, 0, 0)
+        l.setSpacing(4)
+        self.filter_labels[key] = label(name, 'eyebrow')
+        l.addWidget(self.filter_labels[key])
+        w = combo([])
+        w.setMinimumContentsLength(7)
+        w.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        w.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        w.setAccessibleName(name)
+        l.addWidget(w)
+        fl.addWidget(cell, 0, i)
+        self.filter_cells.append(cell)
+        self.filter_widgets[key] = w
+        w.currentIndexChanged.connect(lambda ix, k=key: self.filter_changed(k))
+    clear = button(tx('Temizle', 'Clear'), self.clear_filters, 'quiet')
+    self.filter_clear = clear
+    fl.addWidget(clear, 0, 5, Qt.AlignBottom)
+    ml.addWidget(self.filter_panel)
+    self.filter_panel.setVisible(self.filters_expanded)
+    ml.addSpacing(2)
+    ml.addWidget(divider())
+
+
+def build_results(self, ml):
+    countrow = QHBoxLayout()
+    self.count = label('', 'resultCount')
+    countrow.addWidget(self.count)
+    self.active_filter_label = label('', 'muted')
+    countrow.addWidget(self.active_filter_label)
+    self.clear_active = button(tx('Temizle', 'Clear'), self.clear_filters, 'quiet')
+    countrow.addWidget(self.clear_active)
+    countrow.addStretch()
+    self.list_delete = button(tx('Listeyi sil', 'Delete list'), self.delete_list, 'danger')
+    countrow.addWidget(self.list_delete)
+    ml.addLayout(countrow)
+    self.stack = QStackedWidget()
+    ml.addWidget(self.stack, 1)
+    self.scroll = QScrollArea()
+    self.scroll.viewport().setObjectName("gridViewport")
+    self.scroll.viewport().setAttribute(Qt.WA_StyledBackground, True)
+    self.scroll.setWidgetResizable(True)
+    self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+    self.grid_body = QWidget()
+    self.grid_body.setObjectName('canvas')
+    self.grid = QGridLayout(self.grid_body)
+    self.grid.setContentsMargins(0, 0, 0, 0)
+    self.grid.setSpacing(GRID_GAP)
+    self.grid.setSizeConstraint(QLayout.SetNoConstraint)
+    self.grid.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+    self.scroll.setWidget(self.grid_body)
+    self.stack.addWidget(self.scroll)
+    self.table = QTableWidget(0, 6)
+    self.table.setHorizontalHeaderLabels([tx('Kitap', 'Book'), tx('Yazar', 'Author'), tx('Kategori', 'Category'), tx('Durum', 'Status'), tx('Dil', 'Language'), tx('Sahiplik', 'Ownership')])
+    self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+    self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+    self.table.setSelectionMode(QAbstractItemView.SingleSelection)
+    self.table.setAlternatingRowColors(True)
+    self.table.setShowGrid(False)
+    self.table.verticalHeader().hide()
+    self.table.verticalHeader().setDefaultSectionSize(52)
+    self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+    self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+    self.table.setIconSize(QSize(28, 40))
+    self.table.cellDoubleClicked.connect(lambda r, c: self.open_book(self.shown[r]))
+    self.table.setContextMenuPolicy(Qt.CustomContextMenu)
+    self.table.customContextMenuRequested.connect(self.table_menu)
+    self.stack.addWidget(self.table)
+    self.table_open = QShortcut(QKeySequence('Return'), self.table)
+    self.table_open.setContext(Qt.WidgetShortcut)
+    self.table_open.activated.connect(self.open_selected)
+    empty = QFrame()
+    empty.setObjectName('emptyState')
+    el = QVBoxLayout(empty)
+    el.setAlignment(Qt.AlignHCenter | Qt.AlignVCenter)
+    el.setSpacing(12)
+    emblem = QLabel()
+    emblem.setPixmap(ui_icon('in_progress', self.theme).pixmap(QSize(42, 42)))
+    emblem.setAlignment(Qt.AlignCenter)
+    el.addWidget(emblem)
+    self.empty_emblem = emblem
+    self.empty_title = label('', 'headline')
+    self.empty_title.setAlignment(Qt.AlignCenter)
+    el.addWidget(self.empty_title)
+    self.empty_text = label('', 'muted', True)
+    self.empty_text.setAlignment(Qt.AlignCenter)
+    el.addWidget(self.empty_text)
+    self.empty_btn = button('', self.empty_action, 'primary')
+    el.addWidget(self.empty_btn, 0, Qt.AlignCenter)
+    self.stack.addWidget(empty)
+    self.page_info = label('', 'muted')
+    countrow.addWidget(self.page_info)
+    self.prev = button('‹', lambda: self.change_page(-1), 'quiet', tx('Önceki sayfa', 'Previous page'))
+    self.next = button('›', lambda: self.change_page(1), 'quiet', tx('Sonraki sayfa', 'Next page'))
+    countrow.addWidget(self.prev)
+    countrow.addWidget(self.next)
