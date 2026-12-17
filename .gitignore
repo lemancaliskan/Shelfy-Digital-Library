@@ -19,6 +19,7 @@ __pycache__/
 
 # Test coverage
 .coverage
+.coverage.*
 htmlcov/
 
 # Local configuration
@@ -29,19 +30,39 @@ database.ini
 
 # Logs and temporary files
 *.log
+*.tmp
+*.temp
 .install_temp/
 wheels/
 
-# Build artifacts
+# Build and distribution artifacts
 build/
 dist/
 output/
 *.egg-info/
+.eggs/
+*.egg
+*.whl
+*.exe
+*.msi
+*.msix
+*.appx
+*.pyz
+*.pyzw
+
+# Private signing certificates
+*.pfx
+*.p12
+*.pvk
+*.key
 
 # Editor files
 .vscode/
 .idea/
+*.swp
+*.swo
 
 # Operating system files
 .DS_Store
 Thumbs.db
+Desktop.ini
