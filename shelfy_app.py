@@ -11,7 +11,10 @@ from book_dialog import BookDialog
 from library_view import build_sidebar, build_main_area
 from translations import set_language, get_language
 
-APP_VERSION = "3.1.5"
+from library_features import APP_VERSION, smart_matches
+from book_details import BookDetails
+from collection_dialog import SmartCollectionDialog
+from bulk_dialog import BulkDialog
 PAGE_SIZE = 48
 
 
@@ -38,6 +41,9 @@ class App(QMainWindow):
         self.columns = 0
         self.card_width = 0
         self.shown = []
+        self.selecting = False
+        self.selected_ids = set()
+        self._rendering_table = False
         self._building = False
         self._closing = False
         self.filters_expanded = False
@@ -141,7 +147,7 @@ class App(QMainWindow):
     def toggle_collections(self):
         self.collections_expanded = not self.collections_expanded
         self.settings.setValue('collections_expanded', self.collections_expanded)
-        self.list_scroll.setVisible(self.collections_expanded and bool(self.db.get_custom_lists()))
+        self.list_scroll.setVisible(self.collections_expanded and bool(self.db.get_custom_lists() or self.db.get_smart_collections()))
         self.update_collections_toggle_icon()
 
     def update_collections_toggle_icon(self):
@@ -162,7 +168,7 @@ class App(QMainWindow):
 
     def rebuild_lists(self):
         for k in list(self.nav):
-            if k[0] == 'list':
+            if k[0] in ('list', 'smart'):
                 self.nav.pop(k)
         while self.list_layout.count():
             item = self.list_layout.takeAt(0)
@@ -188,9 +194,19 @@ class App(QMainWindow):
             )+suffix)
             self.list_layout.addWidget(b)
             self.nav[('list', name)] = b
+        smart = self.db.get_smart_collections()
+        if smart:
+            self.list_layout.addWidget(label(tx('AKILLI', 'SMART'), 'eyebrow'))
+        for entry in smart:
+            name = entry['name']
+            b = with_icon(button(name, lambda checked=False, n=name: self.select_scope('smart', n), 'nav', name), 'filter', self.theme)
+            b.setCheckable(True)
+            b.setFixedHeight(38)
+            self.list_layout.addWidget(b)
+            self.nav[('smart', name)] = b
         self.list_layout.addStretch()
-        self.list_scroll.setMaximumHeight(min(150, 42*len(self.db.get_custom_lists())))
-        self.list_scroll.setVisible(self.collections_expanded and bool(self.db.get_custom_lists()))
+        self.list_scroll.setMaximumHeight(min(180, 42*(len(self.db.get_custom_lists())+len(smart)) + (22 if smart else 0)))
+        self.list_scroll.setVisible(self.collections_expanded and bool(self.db.get_custom_lists() or self.db.get_smart_collections()))
 
     def select_metric(self, key):
         # Counts represent the entire library, so reset all search/filter constraints.
@@ -198,6 +214,7 @@ class App(QMainWindow):
         self.clear_filters()
 
     def select_scope(self, key, name=''):
+        self.selected_ids.clear()
         self.scope = (key, name)
         self.filters['status'] = ''
         self.filters['stock'] = ''
@@ -207,6 +224,7 @@ class App(QMainWindow):
     def search_changed(self, value):
         if self._closing:
             return
+        self.selected_ids.clear()
         self.query = value
         self.page = 0
         self.search_timer.start()
@@ -219,6 +237,7 @@ class App(QMainWindow):
     def filter_changed(self, key):
         if self._building:
             return
+        self.selected_ids.clear()
         self.filters[key] = self.filter_widgets[key].currentData() or ''
         if key == 'category':
             self.filters['subcategory'] = ''
@@ -226,6 +245,7 @@ class App(QMainWindow):
         self.refresh()
 
     def clear_filters(self):
+        self.selected_ids.clear()
         self.filters = {k: '' for k in self.filters}
         self.query = ''
         self.search.blockSignals(True)
@@ -270,8 +290,8 @@ class App(QMainWindow):
                       'unread': text('unread'), 'read': text('read'), 'favorites': tx('Favoriler', 'Favorites'),
                       'borrowed': text('borrowed')}
             for (key, name), b in self.nav.items():
-                if key == 'list':
-                    icon(b, 'collection')
+                if key in ('list', 'smart'):
+                    icon(b, 'collection' if key == 'list' else 'filter')
                 else:
                     b.setText(captions[key])
                     icon(b, key)
@@ -285,6 +305,13 @@ class App(QMainWindow):
             self.lang_btn.setText('EN' if get_language() == 'TR' else 'TR')
             self.lang_btn.setAccessibleName(tx('English arayüz', 'Türkçe interface'))
             self.update_footer()
+            self.select_btn.setText(tx('Seç', 'Select'))
+            self.smart_edit.setText(tx('Kurallar', 'Rules'))
+            self.select_page_btn.setText(tx('Bu sayfayı seç', 'Select page'))
+            self.bulk_edit_btn.setText(tx('Düzenle', 'Edit'))
+            self.bulk_delete_btn.setText(tx('Sil', 'Delete'))
+            self.undo_btn.setText(tx('Geri al', 'Undo'))
+            self.rebuild_lists()
             self.add_btn.setText(text('add_book'))
             icon(self.add_btn, 'plus', True)
             tip(self.add_btn, tx('Kitap ekle (Ctrl+N)', 'Add book (Ctrl+N)'))
@@ -363,6 +390,9 @@ class App(QMainWindow):
             return
         books = self.db.get_books_for_display()
         self.total = len(books)
+        self.selected_ids.intersection_update(b['id'] for b in books)
+        smart = {entry['name']: entry['rules'] for entry in self.db.get_smart_collections()}
+        self.update_undo()
         self.update_filters(books)
         for k, l in self.metrics.items():
             count = len(books) if k == 'all' else sum(b.get('reading_status', 'unread') == k for b in books)
@@ -378,21 +408,23 @@ class App(QMainWindow):
                 l.fontMetrics().horizontalAdvance(l.text()) + l.iconSize().width() + 20
             ))
         for (kind, name), nav in self.nav.items():
-            if kind == 'list':
-                suffix =f'  ·  {sum(name in b.get("lists",[]) for b in books)}'
+            if kind in ('list', 'smart'):
+                count = sum(name in b.get('lists', []) for b in books) if kind == 'list' else sum(smart_matches(b, smart.get(name, {})) for b in books)
+                suffix = f'  ·  {count}'
                 nav.setText(nav.fontMetrics().elidedText(
                     name,
                     Qt.ElideRight,
                     max(45, 140-nav.fontMetrics().horizontalAdvance(suffix))
                 )+suffix)
         key, name = self.scope
-        self.heading.setText(name if key == 'list' else {'all': tx('Kütüphanem', 'My library'), 'favorites': tx('Favoriler', 'Favorites'), 'borrowed': text('borrowed'), 'read': text('read'), 'unread': text('unread'), 'in_progress': text('in_progress')}[key])
-        self.list_delete.setVisible(key == 'list')
+        self.heading.setText(name if key in ('list', 'smart') else {'all': tx('Kütüphanem', 'My library'), 'favorites': tx('Favoriler', 'Favorites'), 'borrowed': text('borrowed'), 'read': text('read'), 'unread': text('unread'), 'in_progress': text('in_progress')}[key])
+        self.list_delete.setVisible(key in ('list', 'smart'))
+        self.smart_edit.setVisible(key == 'smart')
         for k, b in self.nav.items():
             b.setChecked(k == self.scope)
         self.results = filter_books(
             books, scope=self.scope, query=self.query,
-            filters=self.filters, sort_by=self.sort,
+            filters=self.filters, sort_by=self.sort, smart_rules=smart.get(name) if key == 'smart' else None,
         )
         self.page = min(self.page, max(0, (len(self.results)-1) // PAGE_SIZE))
         self.render(reuse_cards=reuse_cards)
@@ -406,6 +438,7 @@ class App(QMainWindow):
         n = len(self.results)
         start = self.page*PAGE_SIZE
         self.shown = self.results[start: start+PAGE_SIZE]
+        self.update_selection_panel()
         self.count.setText(tx(f'{n} kitap',f'{n} book' if n == 1 else f'{n} books'))
         self.page_info.setText(tx(
             f'{start+1}–{start+len(self.shown)} / {n} kitap',
@@ -423,12 +456,12 @@ class App(QMainWindow):
             self.empty_text.setText(tx('Kütüphaneni kendi kitaplarınla oluştur.', 'Build your library with your own books.') if not self.total else (tx(
                 'Kitapların menüsünden bu koleksiyona kitap ekleyebilirsin.',
                 'Add books to this collection from their action menus.'
-            ) if self.scope[0] == 'list' and not self.query and not any(self.filters.values()) else tx('Aramayı veya filtreleri değiştirmeyi dene.', 'Try changing your search or filters.')))
+            ) if self.scope[0] == 'list' and not self.query and not any(self.filters.values()) else tx('Aramayı, filtreleri veya koleksiyon kurallarını kontrol et.', 'Check your search, filters or collection rules.')))
             self.empty_btn.setText(text('add_book') if not self.total else tx('Tüm kitaplara dön', 'Back to all books'))
             return
         if self.view == 'grid':
             self.stack.setCurrentIndex(0)
-            if reuse_cards and [c.book for c in self.cards] == self.shown:
+            if reuse_cards and not self.selecting and [c.book for c in self.cards] == self.shown:
                 self.reflow()
                 return
             self.clear_cards()
@@ -437,7 +470,9 @@ class App(QMainWindow):
                 self.theme,
                 self.open_book,
                 self.book_menu,
-                parent=self.grid_body
+                parent=self.grid_body,
+                selection_callback=self.set_selected if self.selecting else None,
+                selected=b['id'] in self.selected_ids
             ) for b in self.shown]
             self.columns = 0
             self.reflow()
@@ -448,6 +483,7 @@ class App(QMainWindow):
             offset = self.table.verticalScrollBar().value()
             selected = self.table.currentRow()
             self.stack.setCurrentIndex(1)
+            self._rendering_table = True
             self.table.setRowCount(len(self.shown))
             for r, b in enumerate(self.shown):
                 vals = [b.get('title', ''), b.get('author', ''), b.get('category', ''), text(b.get('reading_status', 'unread')), b.get('language', ''), text('available' if b.get('owned', True) else 'borrowed')]
@@ -455,8 +491,12 @@ class App(QMainWindow):
                     item = QTableWidgetItem(str(v or '—'))
                     item.setToolTip(str(v or '—'))
                     if c == 0:
+                        if self.selecting:
+                            item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
+                            item.setCheckState(Qt.Checked if b['id'] in self.selected_ids else Qt.Unchecked)
                         item.setIcon(QIcon(cover_pixmap(b, QSize(28, 40), self.theme)))
                     self.table.setItem(r, c, item)
+            self._rendering_table = False
             if reuse_cards:
                 if 0 <= selected < len(self.shown):
                     self.table.selectRow(selected)
@@ -531,7 +571,13 @@ class App(QMainWindow):
             return False
 
     def add_book(self):
-        BookDialog(self).exec()
+        while True:
+            dlg = BookDialog(self)
+            if not dlg.exec() or not dlg.add_another:
+                break
+
+    def edit_book(self, book):
+        BookDialog(self, book).exec()
 
     def save_book(self, data, book_id=None):
         def save():
@@ -574,12 +620,12 @@ class App(QMainWindow):
 
     def open_selected(self):
         r = self.table.currentRow()
-        if 0 <= r < len(self.shown):
+        if 0 <= r < len(self.shown) and not self.selecting:
             self.open_book(self.shown[r])
 
     def table_menu(self, pos):
         row = self.table.rowAt(pos.y())
-        if row < 0:
+        if row < 0 or self.selecting:
             return
         self.book_menu(self.shown[row], self.table.viewport().mapToGlobal(pos))
 
@@ -589,72 +635,101 @@ class App(QMainWindow):
         m.addAction(text('edit_book'), lambda: BookDialog(self, b).exec())
         m.addAction(self.favorite_action_text(b), lambda: self.favorite(b))
         m.addAction(text('manage_lists'), lambda: self.manage_lists(b))
+        m.addAction(tx('Sil', 'Delete'), lambda: self.delete_book(b))
         m.exec(pos)
 
     def open_book(self, book):
-        dlg = QDialog(self)
-        dlg.setWindowTitle(tx('Kitap detayları', 'Book details'))
-        dlg.resize(620, 480)
-        l = QVBoxLayout(dlg)
-        l.setContentsMargins(24, 22, 24, 20)
-        l.setSpacing(12)
-        l.addWidget(label(tx('Kitap detayları', 'Book details'), 'dialogTitle'))
-        l.addWidget(divider())
-        row = QHBoxLayout()
-        cover = QLabel()
-        cover.setPixmap(cover_pixmap(book, QSize(146, 205), self.theme))
-        row.addWidget(cover, 0, Qt.AlignTop)
-        right = QVBoxLayout()
-        right.addWidget(label(book.get('title', ''), 'headline', True))
-        right.addWidget(button(
-            book.get('author', ''),
-            lambda: (dlg.accept(), self.author_from_book(book)),
-            'quiet',
-            tx('Yazara göre ara', 'Search by author')
-        ))
-        right.addWidget(label(text(book.get('reading_status', 'unread')), 'pill'), 0, Qt.AlignLeft)
-        for k, name in [('category', tx('Kategori', 'Category')), ('subcategory', tx('Alt kategori', 'Subcategory')), ('language', tx('Dil', 'Language')), ('publisher', tx('Yayınevi', 'Publisher')), ('isbn', 'ISBN'), ('year', tx('Basım yılı', 'Year'))]:
-            if book.get(k):
-                if k in ('category', 'subcategory'):
-                    right.addWidget(button(
-                        f'{name}: {book[k]}',
-                        lambda checked=False,
-                        f=k: (dlg.accept(), self.filter_from_book(book, f)),
-                        'quiet'
-                    ))
-                else:
-                    right.addWidget(label(f'{name}: {book[k]}', '', True))
-        right.addWidget(label(text('available' if book.get('owned', True) else 'borrowed'), 'muted'))
-        right.addStretch()
-        row.addLayout(right, 1)
-        l.addLayout(row, 1)
-        l.addWidget(divider())
-        statusrow = QHBoxLayout()
-        statusrow.addWidget(label(tx('Okuma durumu', 'Reading status'), 'muted'))
-        st = combo([(text(k), k) for k in ('unread', 'in_progress', 'read')])
-        set_combo(st, book.get('reading_status', 'unread'))
-        statusrow.addWidget(st, 1)
-        def status_save():
-            if self.operation(lambda: self.db.update_book(book['id'], {'reading_status': st.currentData()})):
-                dlg.accept()
-                self.refresh()
-        statusrow.addWidget(button(text('save'), status_save))
-        l.addLayout(statusrow)
-        actions = QHBoxLayout()
-        actions.addWidget(button(
-            text('edit_book'),
-            lambda: (dlg.accept(), BookDialog(self, book).exec()),
-            'primary'
-        ))
-        actions.addWidget(button(text('manage_lists'), lambda: (dlg.accept(), self.manage_lists(book))))
-        actions.addWidget(button(self.favorite_action_text(book), lambda: (dlg.accept(), self.favorite(book))))
-        l.addLayout(actions)
-        foot = QHBoxLayout()
-        foot.addWidget(button(tx('Sil', 'Delete'), lambda: self.delete_book(book, dlg), 'danger'))
-        foot.addStretch()
-        foot.addWidget(button(tx('Kapat', 'Close'), dlg.reject))
-        l.addLayout(foot)
-        dlg.exec()
+        BookDetails(self, book).exec()
+
+    def toggle_selection(self, checked=False):
+        self.selecting = bool(checked)
+        self.selected_ids.clear()
+        self.render()
+
+    def update_selection_panel(self):
+        self.bulk_panel.setVisible(self.selecting)
+        count = len(self.selected_ids)
+        self.selection_label.setText(tx(f'{count} kitap seçildi', f'{count} selected'))
+        self.bulk_edit_btn.setEnabled(bool(count))
+        self.bulk_delete_btn.setEnabled(bool(count))
+        self.select_page_btn.setEnabled(bool(self.shown))
+        all_selected = bool(self.shown) and all(b['id'] in self.selected_ids for b in self.shown)
+        self.select_page_btn.setText(tx('Sayfa seçimini kaldır', 'Deselect page') if all_selected else tx('Bu sayfayı seç', 'Select page'))
+
+    def set_selected(self, book_id, checked):
+        if checked:
+            self.selected_ids.add(book_id)
+        else:
+            self.selected_ids.discard(book_id)
+        self.update_selection_panel()
+
+    def table_selection_changed(self, item):
+        if self.selecting and not self._rendering_table and item.column() == 0 and 0 <= item.row() < len(self.shown):
+            self.set_selected(self.shown[item.row()]['id'], item.checkState() == Qt.Checked)
+
+    def select_page(self):
+        ids = {book['id'] for book in self.shown}
+        if ids <= self.selected_ids:
+            self.selected_ids.difference_update(ids)
+        else:
+            self.selected_ids.update(ids)
+        self.render()
+
+    def finish_selection(self):
+        self.selecting = False
+        self.select_btn.setChecked(False)
+        self.selected_ids.clear()
+        self.refresh()
+
+    def bulk_edit(self):
+        if not self.selected_ids:
+            return
+        dlg = BulkDialog(self, len(self.selected_ids))
+        if dlg.exec() and any(v is not None for v in dlg.changes().values()):
+            if self.operation(lambda: self.db.bulk_update(self.selected_ids, **dlg.changes())):
+                self.finish_selection()
+
+    def bulk_delete(self):
+        count = len(self.selected_ids)
+        if count and confirm_delete(self, text('delete_confirm'), tx(f'{count} kitap silinsin mi? Geri alabilirsin.', f'Delete {count} books? You can undo this.'), tx('Sil', 'Delete')):
+            if self.operation(lambda: self.db.delete_books(self.selected_ids)):
+                self.finish_selection()
+
+    def update_undo(self):
+        count = self.db.deleted_count()
+        self.undo_label.setText(tx(f'Son silme: {count} kitap', f'Last deletion: {count} book(s)'))
+        self.undo_panel.setVisible(bool(count))
+
+    def undo_delete(self):
+        if self.operation(self.db.undo_delete):
+            self.rebuild_lists()
+            self.refresh()
+            self.statusBar().showMessage(tx('Kitaplar geri yüklendi.', 'Books restored.'), 3000)
+
+    def collection_menu(self):
+        menu = QMenu(self)
+        menu.addAction(tx('Manuel koleksiyon', 'Manual collection'), self.create_list)
+        menu.addAction(tx('Akıllı koleksiyon', 'Smart collection'), self.create_smart_collection)
+        menu.exec(self.collection_add.mapToGlobal(self.collection_add.rect().bottomLeft()))
+
+    def create_smart_collection(self):
+        self.smart_collection_dialog()
+
+    def edit_smart_collection(self):
+        entry = next((x for x in self.db.get_smart_collections() if x['name'] == self.scope[1]), None)
+        if entry:
+            self.smart_collection_dialog(entry)
+
+    def smart_collection_dialog(self, entry=None):
+        dlg = SmartCollectionDialog(self, entry)
+        if dlg.exec():
+            name, rules = dlg.result_data
+            if self.operation(lambda: self.db.save_smart_collection(name, rules, entry['name'] if entry else None)):
+                self.collections_expanded = True
+                self.settings.setValue('collections_expanded', True)
+                self.rebuild_lists()
+                self.update_collections_toggle_icon()
+                self.select_scope('smart', name)
 
     def author_from_book(self, book):
         self.scope = ('all', '')
@@ -705,7 +780,7 @@ class App(QMainWindow):
             self.select_scope('list', name)
 
     def delete_list(self):
-        if self.scope[0] != 'list':
+        if self.scope[0] not in ('list', 'smart'):
             return
         name = self.scope[1]
         if not confirm_delete(
@@ -715,7 +790,8 @@ class App(QMainWindow):
             tx('Listeyi sil', 'Delete list')
         ):
             return
-        if self.operation(lambda: (self.db.delete_custom_list(name), True)[1]):
+        smart = self.scope[0] == 'smart'
+        if self.operation(lambda: self.db.delete_smart_collection(name) if smart else (self.db.delete_custom_list(name), True)[1]):
             self.scope = ('all', '')
             self.rebuild_lists()
             self.refresh()
@@ -770,15 +846,16 @@ class App(QMainWindow):
             )):
                 self.refresh()
 
-    def delete_book(self, book, dlg):
+    def delete_book(self, book, dlg=None):
         if confirm_delete(
-            dlg,
+            dlg or self,
             text('delete_confirm'),
             text('book_delete_msg').format(title=book['title']),
             tx('Kitabı sil', 'Delete book')
         ):
             if self.operation(lambda: self.db.delete_book(book['id'])):
-                dlg.accept()
+                if dlg is not None:
+                    dlg.accept()
                 self.refresh()
 
 

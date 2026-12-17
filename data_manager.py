@@ -5,6 +5,7 @@ import uuid
 import shutil
 import sys
 import tempfile
+from library_features import APP_VERSION, SCHEMA_VERSION, canonical, smart_matches, validate_rules
 
 
 def normalize(value):
@@ -17,7 +18,7 @@ def is_favorite(book):
     return bool(book.get("is_favorite") or "Favorilerim" in book.get("lists", []))
 
 
-def filter_books(books, *, scope=("all", ""), query="", filters=None, sort_by="sort_newest"):
+def filter_books(books, *, scope=("all", ""), query="", filters=None, sort_by="sort_newest", smart_rules=None):
     """Filter and sort display records without modifying the source records."""
     filters = filters or {}
     kind, name = scope
@@ -32,6 +33,8 @@ def filter_books(books, *, scope=("all", ""), query="", filters=None, sort_by="s
         if kind == "favorites" and not is_favorite(book):
             return False
         if kind == "borrowed" and owned:
+            return False
+        if kind == "smart" and not smart_matches(book, smart_rules or {}):
             return False
         if kind == "list" and name not in book.get("lists", []):
             return False
@@ -80,9 +83,26 @@ class JSONManager:
             raise ValueError('Invalid library.json. Restore a valid backup before continuing.')
         if any(not isinstance(book, dict) for book in data['books']):
             raise ValueError('Invalid book record in library.json.')
+        version = data.get('schema_version', 1)
+        if type(version) is not int or not 1 <= version <= SCHEMA_VERSION:
+            raise ValueError('Unsupported library schema version.')
+        for key in ('smart_collections', 'deleted_batches'):
+            if not isinstance(data.get(key, []), list):
+                raise ValueError('Invalid library metadata.')
+        for entry in data.get('smart_collections', []):
+            if not isinstance(entry, dict) or not isinstance(entry.get('name'), str):
+                raise ValueError('Invalid smart collection.')
+            validate_rules(entry.get('rules'))
+        for batch in data.get('deleted_batches', []):
+            if not isinstance(batch, list) or any(not isinstance(item, dict) or not isinstance(item.get('book'), dict) or type(item.get('index')) is not int for item in batch):
+                raise ValueError('Invalid deleted book history.')
+        data.setdefault('custom_lists', [])
+        data.setdefault('smart_collections', [])
+        data.setdefault('deleted_batches', [])
         return data
 
     def _save_data(self, data):
+        data = dict(data, schema_version=SCHEMA_VERSION)
         # Atomic replace and previous-version backup in the same directory.
         os.makedirs(self.data_folder, exist_ok=True)
         fd, temp = tempfile.mkstemp(dir=self.data_folder, suffix='.tmp')
@@ -92,7 +112,11 @@ class JSONManager:
                 f.flush()
                 os.fsync(f.fileno())
             if os.path.exists(self.db_path):
-                self._load_data()
+                previous = self._load_data()
+                if previous.get('schema_version', 1) < SCHEMA_VERSION:
+                    migration_backup = self.db_path + '.pre-3.2.bak'
+                    if not os.path.exists(migration_backup):
+                        shutil.copy2(self.db_path, migration_backup)
                 shutil.copy2(self.db_path, self.db_path + '.bak')
             os.replace(temp, self.db_path)
         finally:
@@ -110,7 +134,7 @@ class JSONManager:
         return books
 
     def add_book(self, title, author, isbn, year, publisher, category, subcategory, language, owned, reading_status,
-                 cover_path=None):
+                 cover_path=None, **details):
         data = self._load_data()
         book_id = str(uuid.uuid4())
         final_cover_path = "default"
@@ -140,20 +164,100 @@ class JSONManager:
             "lists": []
         }
 
+        for key in ('rating', 'summary', 'review', 'notes', 'quotes'):
+            if key in details:
+                new_book[key] = details[key]
         data["books"].append(new_book)
         self._save_data(data)
         return True
 
     def delete_book(self, book_id):
-        data = self._load_data()
-        book_to_delete = next((b for b in data["books"] if b['id'] == book_id), None)
+        return self.delete_books([book_id])
 
-        if book_to_delete:
-            data["books"] = [b for b in data["books"] if b['id'] != book_id]
+    def delete_books(self, book_ids):
+        data = self._load_data()
+        ids = set(book_ids)
+        batch = [{'index': i, 'book': book} for i, book in enumerate(data['books']) if book['id'] in ids]
+        if not batch:
+            return False
+        data['books'] = [book for book in data['books'] if book['id'] not in ids]
+        data['deleted_batches'].append(batch)
+        self._save_data(data)
+        return True
+
+    def deleted_count(self):
+        batches = self._load_data()['deleted_batches']
+        return len(batches[-1]) if batches else 0
+
+    def undo_delete(self):
+        data = self._load_data()
+        if not data['deleted_batches']:
+            return False
+        batch = data['deleted_batches'][-1]
+        existing = {book['id'] for book in data['books']}
+        if any(item['book']['id'] in existing for item in batch):
+            raise ValueError('Cannot restore a book whose ID already exists.')
+        for item in sorted(batch, key=lambda item: item['index']):
+            book = item['book']
+            # Recreate a removed collection rather than lose original membership.
+            for name in book.get('lists', []):
+                if name != 'Favorilerim' and name not in data['custom_lists']:
+                    data['custom_lists'].append(name)
+            data['books'].insert(max(0, min(item['index'], len(data['books']))), book)
+        data['deleted_batches'].pop()
+        self._save_data(data)
+        return True
+
+    def bulk_update(self, book_ids, *, status=None, favorite=None, collection=None):
+        data = self._load_data()
+        ids = set(book_ids)
+        if status is not None and status not in ('read', 'unread', 'in_progress'):
+            raise ValueError('Invalid reading status.')
+        if collection is not None and collection not in data.get('custom_lists', []):
+            raise ValueError('Unknown collection.')
+        changed = False
+        for book in data['books']:
+            if book['id'] not in ids:
+                continue
+            changed = True
+            if status is not None:
+                book['reading_status'] = status
+            if favorite is not None:
+                book['is_favorite'] = bool(favorite)
+                book['lists'] = [name for name in book.get('lists', []) if name != 'Favorilerim']
+            if collection is not None and collection not in book.setdefault('lists', []):
+                book['lists'].append(collection)
+        if changed:
             self._save_data(data)
-            # Keep cover files so the previous JSON backup is still recoverable.
-            return True
-        return False
+        return changed
+
+    def get_smart_collections(self):
+        return self._load_data()['smart_collections']
+
+    def save_smart_collection(self, name, rules, old_name=None):
+        name = name.strip()
+        validate_rules(rules)
+        data = self._load_data()
+        if not name or any(canonical(name) == canonical(x) for x in data.get('custom_lists', [])) or any(canonical(name) == canonical(x['name']) for x in data['smart_collections'] if x['name'] != old_name):
+            raise ValueError('Collection name is empty or already in use.')
+        entry = {'name': name, 'rules': dict(rules)}
+        if old_name is not None:
+            for i, current in enumerate(data['smart_collections']):
+                if current['name'] == old_name:
+                    data['smart_collections'][i] = entry
+                    break
+            else:
+                return False
+        else:
+            data['smart_collections'].append(entry)
+        self._save_data(data)
+        return True
+
+    def delete_smart_collection(self, name):
+        data = self._load_data()
+        data['smart_collections'] = [x for x in data['smart_collections'] if x['name'] != name]
+        self._save_data(data)
+        return True
 
     def update_book(self, book_id, updated_data):
         data = self._load_data()
@@ -200,6 +304,8 @@ class JSONManager:
         data = self._load_data()
         if "custom_lists" not in data:
             data["custom_lists"] = []
+        if any(canonical(list_name) == canonical(x['name']) for x in data['smart_collections']):
+            raise ValueError('Collection name is already in use.')
         if list_name not in data["custom_lists"]:
             data["custom_lists"].append(list_name)
             self._save_data(data)
@@ -223,7 +329,7 @@ class JSONManager:
         fd, tmp = tempfile.mkstemp(dir=self.covers_folder, suffix='.tmp')
         try:
             with os.fdopen(fd, 'wb') as f:
-                with urlopen(Request(url, headers={'User-Agent': 'Shelfy/3.1.4'}), timeout=10) as response:
+                with urlopen(Request(url, headers={'User-Agent': f'Shelfy/{APP_VERSION}'}), timeout=10) as response:
                     if not response.geturl().startswith(('http://', 'https://')):
                         raise ValueError('Unsupported cover URL.')
                     size = 0

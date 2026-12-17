@@ -63,6 +63,27 @@ def stylesheet(theme):
     QPushButton#coverButton:focus {{ border-color:{p['glow']}; }}
     QPushButton#bookMenuButton:hover {{ background:{p['soft']}; }}
     QPushButton:checked {{ background:{p['soft']}; color:{p['onsoft']}; border-color:{p['accent']}; }}
+    QPlainTextEdit, QListWidget {{ background:{p['surface']}; border:1px solid {p['border']}; border-radius:8px; padding:6px; selection-background-color:{p['soft']}; selection-color:{p['onsoft']}; }}
+    QTabWidget::pane {{ border:1px solid {p['border']}; border-radius:8px; }}
+    QTabBar::tab {{ padding:9px 15px; color:{p['muted']}; }}
+    QTabBar::tab:selected {{ color:{p['accent']}; border-bottom:2px solid {p['accent']}; }}
+    QTabWidget#detailTabs::pane {{ border:0; border-top:1px solid {p['border']}; border-radius:0; background:{p['bg']}; }}
+    QTabWidget#detailTabs QTabBar::tab {{ background:transparent; border:0; border-bottom:2px solid transparent; padding:9px 16px; color:{p['muted']}; margin:0 2px 0 0; }}
+    QTabWidget#detailTabs QTabBar::tab:selected {{ background:transparent; border:0; border-bottom:2px solid {p['accent']}; color:{p['accent']}; font-weight:600; }}
+    QTabWidget#detailTabs QTabBar::tab:hover:!selected {{ background:{p['soft']}; color:{p['onsoft']}; }}
+    QLabel#detailTitle {{ font-size:23px; font-weight:700; }}
+    QLabel#detailSection {{ font-size:13px; font-weight:600; }}
+    QPushButton#detailAuthor {{ background:transparent; color:{p['muted']}; border:1px solid transparent; padding:0; min-height:18px; text-align:left; }}
+    QPushButton#detailAuthor:hover {{ color:{p['accent']}; }}
+    QPushButton#detailAuthor:focus {{ border:1px solid {p['accent']}; }}
+    QPushButton#detailMore, QPushButton#ratingStar {{ background:transparent; border:1px solid transparent; padding:0; min-height:0; border-radius:6px; }}
+    QPushButton#detailMore::menu-indicator {{ image:none; width:0; }}
+    QPushButton#detailMore:hover, QPushButton#ratingStar:hover {{ background:{p['soft']}; }}
+    QPushButton#detailMore:focus, QPushButton#ratingStar:focus {{ border:1px solid {p['accent']}; }}
+    QPushButton#detailDelete {{ background:transparent; color:{p['danger']}; border:1px solid transparent; }}
+    QPushButton#detailDelete:hover {{ background:{p['soft']}; color:{p['danger']}; }}
+    QPushButton#detailDelete:focus {{ border:1px solid {p['danger']}; }}
+    QFrame#actionPanel {{ background:{p['soft']}; border:1px solid {p['border']}; border-radius:8px; }}
     QLineEdit {{ background:{p['surface']}; color:{p['text']}; border:1px solid {p['border']}; border-radius:10px; padding:9px 11px; min-height:18px; selection-background-color:{p['accent']}; selection-color:{fg}; }}
     QScrollArea {{ background:transparent; border:0; }}
     QScrollBar::handle:vertical:hover {{ background:{p['muted']}; }}
