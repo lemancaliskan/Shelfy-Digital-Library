@@ -224,7 +224,6 @@ def build_loan_tabs(self, ml):
         tab = button(caption, lambda checked=False, k=key: self.select_loan_tab(k), 'loanTab')
         tab.setCheckable(True)
         tab.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        tab.setFixedHeight(46)
         tab.setMinimumWidth(82)
         row.addWidget(tab)
         self.loan_tab_buttons[key] = tab

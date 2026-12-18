@@ -85,13 +85,23 @@ class CollectionManagementUI(TestCase):
                         self.assertGreater(window.list_scroll.maximumHeight(), 180)
                         self.assertEqual(window.list_scroll.verticalScrollBar().maximum(), 0)
                         window.select_scope('loans')
-                        for tab in window.loan_tab_buttons.values():
-                            self.assertEqual(tab.focusPolicy(), Qt.FocusPolicy.TabFocus)
-                            self.assertEqual(tab.height(), 46)
-                            self.assertGreaterEqual(tab.width(), 82)
-                        self.assertEqual(window.loan_tabs_panel.layout().spacing(), 12)
+
+                        def assert_tab_geometry():
+                            app.processEvents()
+                            for tab in window.loan_tab_buttons.values():
+                                self.assertEqual(tab.focusPolicy(), Qt.FocusPolicy.TabFocus)
+                                self.assertEqual(tab.height(), 46)
+                                self.assertGreaterEqual(tab.width(), 82)
+                            self.assertEqual(window.loan_tabs_panel.layout().spacing(), 12)
+
+                        assert_tab_geometry()
                         window.loan_tab_buttons['borrowed_in'].click()
                         self.assertTrue(window.loan_tab_buttons['borrowed_in'].isChecked())
+                        assert_tab_geometry()
+                        window.toggle_theme()
+                        assert_tab_geometry()
+                        window.toggle_language()
+                        assert_tab_geometry()
                         window.toggle_collections()
                         self.assertTrue(window.list_scroll.isHidden())
                         window.toggle_collections()
