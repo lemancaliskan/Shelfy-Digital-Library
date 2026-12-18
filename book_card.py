@@ -108,13 +108,25 @@ def cover_pixmap(book, size, theme):
     return target
 
 
+def card_rows(books):
+    """Only reserve optional rows that are used on this page of cards."""
+    rating = fmt = progress = False
+    for book in books:
+        rating |= rating_of(book) > 0
+        fmt |= reading_of(book)['format'] != 'unspecified'
+        page, total, _ = progress_of(book)
+        progress |= bool(page or total or book.get('reading_status') == 'read')
+    return rating, fmt, progress
+
+
 class BookCard(QWidget):
     """Responsive cover-first card; fixed slot keeps neighbours stable on hover."""
-    def __init__(self, book, theme, open_book, quick_menu=None, parent=None, selection_callback=None, selected=False, mode="standard", animations=True, series_context=False):
+    def __init__(self, book, theme, open_book, quick_menu=None, parent=None, selection_callback=None, selected=False, mode="standard", animations=True, series_context=False, reserved_rows=None):
         super().__init__(parent)
         self.book = book
         self.series_context = series_context
         self.mode = mode
+        self.reserved_rows = reserved_rows if reserved_rows is not None else card_rows([book])
         self.animations = animations
         self.selection_callback = selection_callback
         self.theme = theme
@@ -138,7 +150,8 @@ class BookCard(QWidget):
         self._anim.finished.connect(self._settle)
         lay = QVBoxLayout(self.card)
         lay.setContentsMargins(10, 10, 10, 9)
-        lay.setSpacing(5)
+        lay.setSpacing(4)
+        self.card_layout = lay
         self.cover = button(
             '',
             lambda: self.open_or_select(open_book, book),
@@ -147,26 +160,33 @@ class BookCard(QWidget):
         )
         lay.addWidget(self.cover)
         self.title = button('', lambda: self.open_or_select(open_book, book), 'bookTitleButton', book.get('title') or text('no_title'))
-        self.title.setFixedHeight(36)
         lay.addWidget(self.title)
         self.author = label('', 'muted')
         self.author.setToolTip(book.get('author', ''))
         lay.addWidget(self.author)
         self.rating_label = label('', 'cardRating')
-        self.rating_label.setFixedHeight(15)
         # Attach before setVisible(): a parentless label would become a window.
         lay.addWidget(self.rating_label)
         self.update_rating()
         self.progress_caption = label('', 'muted')
-        self.progress_caption.setFixedHeight(16)
         self.progress_bar = progress_bar()
         self.format_label = label('', 'muted')
-        self.format_label.setFixedHeight(16)
         lay.addWidget(self.format_label)
         lay.addWidget(self.progress_caption)
         lay.addWidget(self.progress_bar)
         self.update_reading_display()
-        lay.addStretch()
+        # Reserve only optional rows present somewhere on this page. Retain
+        # their size at their natural position, not as a large footer gap.
+        rating, fmt, progress = self.reserved_rows
+        for widget, reserve in (
+            (self.rating_label, rating and mode != 'minimal'),
+            (self.format_label, fmt and mode == 'detailed'),
+            (self.progress_caption, progress and mode == 'detailed'),
+            (self.progress_bar, progress and mode == 'detailed'),
+        ):
+            policy = widget.sizePolicy()
+            policy.setRetainSizeWhenHidden(bool(reserve))
+            widget.setSizePolicy(policy)
         row = QHBoxLayout()
         row.setSpacing(3)
         status = book.get('reading_status', 'unread')
@@ -179,6 +199,8 @@ class BookCard(QWidget):
         row.addStretch()
         if selection_callback is not None:
             self.select_check = QCheckBox()
+            self.select_check.setStyleSheet("QCheckBox { padding: 0; }")
+            self.select_check.setFixedHeight(24)
             self.select_check.setAccessibleName(tx('Kitabı seç', 'Select book'))
             self.select_check.setChecked(selected)
             self.select_check.toggled.connect(lambda checked: selection_callback(book['id'], checked))
@@ -191,9 +213,11 @@ class BookCard(QWidget):
                 size=17
             )
             self.more = more
-            more.setFixedSize(28, 28)
+            more.setFixedSize(28, 24)
             more.clicked.connect(lambda: quick_menu(book, more))
             row.addWidget(more)
+        if mode != 'minimal' or quick_menu or selection_callback is not None:
+            lay.addSpacing(4)
         lay.addLayout(row)
         if self.mode == 'minimal':
             self.title.hide()
@@ -224,10 +248,11 @@ class BookCard(QWidget):
         detailed = self.mode == 'detailed'
         self.format_label.setText(format_caption(fmt))
         self.format_label.setVisible(detailed and fmt != 'unspecified')
-        self.progress_caption.setText(f'{page}/{total} · {percent}%' if total else f'{page} {tx("sayfa", "pages")}')
-        self.progress_caption.setVisible(detailed and bool(page or total))
+        completed = self.book.get('reading_status') == 'read'
+        self.progress_caption.setText(f'{page}/{total} · {percent}%' if total else f'{percent}%' if completed else f'{page} {tx("sayfa", "pages")}')
+        self.progress_caption.setVisible(detailed and bool(page or total or completed))
         self.progress_bar.setValue(percent or 0)
-        self.progress_bar.setVisible(detailed and bool(total))
+        self.progress_bar.setVisible(detailed and percent is not None)
 
     def update_preferences(self, theme):
         self.theme = theme
@@ -264,10 +289,23 @@ class BookCard(QWidget):
         self._width = width
         cover_w = width-22
         cover_h = round(cover_w*1.32)
-        # Reserve a consistent rating row, even for unrated books.
-        height = cover_h + {'minimal': 62, 'standard': 142, 'detailed': 195}[self.mode]
-        self.setFixedSize(width+16, height+16)
-        self.card.setFixedSize(width, height)
+        # Resolve the actual styled font metrics before sizing text rows.
+        # A fixed 14px label can be shorter than the font on some platforms.
+        self.card.ensurePolished()
+        for widget in (self.title, self.author, self.rating_label,
+                       self.format_label, self.progress_caption, self.status_tag):
+            widget.ensurePolished()
+        title_metrics = self.title.fontMetrics()
+        self.title.setFixedHeight(title_metrics.height() + title_metrics.lineSpacing() + 4)
+        for widget in (self.author, self.format_label, self.progress_caption):
+            widget.setFixedHeight(widget.fontMetrics().height() + 3)
+        self.rating_label.setFixedHeight(max(15, self.rating_label.fontMetrics().height() + 2))
+        footer_height = max(24, self.status_tag.fontMetrics().height() + 4)
+        self.status_tag.setFixedHeight(footer_height)
+        if self.more is not None:
+            self.more.setFixedHeight(footer_height)
+        if self.selection_callback is not None:
+            self.select_check.setFixedHeight(footer_height)
         size = QSize(cover_w, cover_h)
         self.cover.setIcon(QIcon(cover_pixmap(self.book, size, self.theme)))
         self.cover.setIconSize(size)
@@ -294,6 +332,14 @@ class BookCard(QWidget):
             Qt.ElideRight,
             limit
         ))
+        # Derive the height from the actual layout, including optional rows,
+        # spacing and margins. No expanding spacer between content and footer.
+        self.card_layout.invalidate()
+        margins = self.card.contentsMargins()
+        height = self.card_layout.sizeHint().height() + margins.top() + margins.bottom()
+        self.card.setFixedSize(width, height)
+        self.setFixedSize(width+16, height+16)
+        self.card_layout.activate()
 
     def _lift(self, value):
         self._lift_amount = float(value)

@@ -2,7 +2,7 @@
 import json
 from PySide6.QtCore import Qt, QMimeData, QTimer, QObject, QEvent
 from PySide6.QtGui import QDrag
-from PySide6.QtWidgets import QApplication, QPushButton, QTableWidget, QMenu, QHeaderView
+from PySide6.QtWidgets import QApplication, QPushButton, QTableWidget, QMenu, QHeaderView, QStyledItemDelegate, QStyleOptionViewItem, QStyle
 from modern_ui import tx
 
 MIME = 'application/x-shelfy-books'
@@ -25,8 +25,22 @@ class CardDrag(QObject):
         self.card, self.app, self.origin = card, app, None
         for widget in (card.cover, card.title):
             widget.installEventFilter(self)
+            widget.setContextMenuPolicy(Qt.CustomContextMenu)
+            widget.customContextMenuRequested.connect(lambda point,w=widget: self.app.book_menu(self.card.book,w.mapToGlobal(point)) if not self.app.selecting else None)
 
     def eventFilter(self, widget, event):
+        if event.type() == QEvent.KeyPress and event.key() in (Qt.Key_Left,Qt.Key_Right,Qt.Key_Up,Qt.Key_Down) and event.modifiers() == Qt.NoModifier:
+            cards=self.app.cards
+            if self.card in cards:
+                i=cards.index(self.card)
+                cols=max(1,self.app.columns)
+                target=i+{Qt.Key_Left:-1,Qt.Key_Right:1,Qt.Key_Up:-cols,Qt.Key_Down:cols}[event.key()]
+                if 0<=target<len(cards):
+                    next_card=cards[target]
+                    next_card.cover.setFocus(Qt.OtherFocusReason)
+                    self.app.scroll.ensureWidgetVisible(next_card,8,8)
+                return True
+
         if event.type() == QEvent.MouseButtonPress:
             self.origin = event.position().toPoint() if event.button() == Qt.LeftButton else None
         elif event.type() == QEvent.MouseButtonRelease:
@@ -97,9 +111,23 @@ class CollectionDropButton(QPushButton):
             QTimer.singleShot(0, app, lambda: app.add_to_collection(ids, name) if name is not None else app.choose_drop_collection(ids))
 
 
+class LibraryRowDelegate(QStyledItemDelegate):
+    """Keep row selection visible without a native focus rectangle on one cell."""
+    @staticmethod
+    def row_option(option):
+        result = QStyleOptionViewItem(option)
+        result.state &= ~QStyle.StateFlag.State_HasFocus
+        return result
+
+    def paint(self, painter, option, index):
+        super().paint(painter, self.row_option(option), index)
+
+
 class LibraryTable(QTableWidget):
     def __init__(self, app):
         super().__init__(0, 6)
+        self.setObjectName("libraryTable")
+        self.setItemDelegate(LibraryRowDelegate(self))
         self.app = app
         self.setDragEnabled(True)
         self.setDragDropMode(QTableWidget.DragDropMode.DragOnly)
@@ -109,7 +137,13 @@ class LibraryTable(QTableWidget):
         self._column_scope = None
         self._loading_columns = False
         self._widths = [240, 160, 130, 130, 110, 120]
-        self.horizontalHeader().sectionResized.connect(self.save_columns)
+        self._fit_enabled = True
+        self._fit_timer = QTimer(self)
+        self._fit_timer.setSingleShot(True)
+        self._fit_timer.setInterval(0)
+        self._fit_timer.timeout.connect(self.fit_columns)
+        self.horizontalHeader().sectionResized.connect(self.column_resized)
+        self.viewport().installEventFilter(self)
 
     def startDrag(self, actions):
         rows = {index.row() for index in self.selectedIndexes()}
@@ -127,10 +161,13 @@ class LibraryTable(QTableWidget):
         header = self.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.Interactive)
         header.setMinimumSectionSize(56)
+        header.setStretchLastSection(False)
+        self._fit_enabled = True
         widths = [240, 160, 130, 130, 110, 120]
         self._widths = widths.copy()
         try:
             saved = json.loads(self.app.settings.value('table_columns/'+scope, '{}'))
+            self._fit_enabled = saved.get('fit', True) is not False
             for c in range(6):
                 self.setColumnHidden(c, False)
                 width = saved.get('widths', widths)[c]
@@ -144,16 +181,50 @@ class LibraryTable(QTableWidget):
                 self.setColumnWidth(c, width)
         finally:
             self._loading_columns = False
+        self.fit_columns()
+
+    def eventFilter(self, obj, event):
+        if obj is self.viewport() and event.type() == QEvent.Resize and hasattr(self,'_fit_timer'):
+            self._fit_timer.start()
+        return super().eventFilter(obj, event)
+
+    def fit_columns(self):
+        if self._loading_columns or self._column_scope is None or getattr(self.app,'_closing',False):
+            return
+        self._loading_columns = True
+        try:
+            visible = [c for c in range(6) if not self.isColumnHidden(c)]
+            if not visible:
+                return
+            # Keep every user-defined width; let the book-title column absorb
+            # only unused space. Do not persist the transient extra width.
+            extra = max(0, self.viewport().width() - sum(self._widths[c] for c in visible)) if self._fit_enabled else 0
+            for c in visible:
+                self.setColumnWidth(c, self._widths[c] + (extra if c == 0 else 0))
+        finally:
+            self._loading_columns = False
+
+    def column_resized(self, column, old, new):
+        if self._loading_columns or self._column_scope is None or new <= 0 or self.isColumnHidden(column):
+            return
+        if column == 0 and self._fit_enabled:
+            # Explicit title resizing disables auto fit rather than fighting the user.
+            self._fit_enabled = False
+        self._widths[column] = max(56, min(1200,new))
+        self.save_columns()
+        self._fit_timer.start()
+
+    def set_fit(self, enabled):
+        self._fit_enabled = bool(enabled)
+        self.fit_columns()
+        self.save_columns()
 
     def save_columns(self, *_):
         if self._loading_columns or self._column_scope is None:
             return
-        for c in range(6):
-            if not self.isColumnHidden(c) and self.columnWidth(c) > 0:
-                self._widths[c] = self.columnWidth(c)
         self.app.settings.setValue('table_columns/'+self._column_scope, json.dumps({
             'hidden': [c for c in range(1, 6) if self.isColumnHidden(c)],
-            'widths': self._widths}))
+            'widths': self._widths, 'fit': self._fit_enabled}))
 
     def column_menu(self, pos):
         menu = QMenu(self)
@@ -163,6 +234,10 @@ class LibraryTable(QTableWidget):
             action.setChecked(not self.isColumnHidden(c))
             action.toggled.connect(lambda shown, i=c: self.toggle_column(i, shown))
         menu.addSeparator()
+        fit = menu.addAction(tx('Genişliği ekrana uyarla', 'Fit table to width'))
+        fit.setCheckable(True)
+        fit.setChecked(self._fit_enabled)
+        fit.toggled.connect(self.set_fit)
         menu.addAction(tx('Varsayılana dön', 'Reset columns'), self.reset_columns)
         menu.exec(self.horizontalHeader().mapToGlobal(pos))
 
@@ -176,6 +251,7 @@ class LibraryTable(QTableWidget):
                 self.setColumnWidth(column, self._widths[column])
         finally:
             self._loading_columns = False
+        self.fit_columns()
         self.save_columns()
 
     def reset_columns(self):

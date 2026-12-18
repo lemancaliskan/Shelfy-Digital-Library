@@ -58,6 +58,35 @@ def stylesheet(theme):
     QPushButton:disabled {{ color:{p['muted']}; background:{p['bg']}; }}
     QPushButton#nav:hover {{ background:{p['soft']}; color:{p['onsoft']}; }}
     QPushButton#danger {{ color:{p['danger']}; }}
+    QFrame#readingHomeBook {{ background:{p['surface']}; border:1px solid {p['border']}; border-radius:10px; }}
+    QFrame#homeSummary {{ background:transparent; border:0; }}
+    QPushButton#homeMetricPanel {{ background:transparent; border:1px solid transparent; border-radius:7px; padding:6px 10px; min-height:0; text-align:left; font-size:14px; font-weight:600; color:{p['accent']}; }}
+    QPushButton#homeMetricPanel:hover {{ background:{p['soft']}; border:1px solid transparent; }}
+    QPushButton#homeMetricPanel:focus {{ background:{p['soft']}; border:1px solid {p['accent']}; }}
+    QLabel#homeQueueRange {{ color:{p['muted']}; font-size:12px; }}
+    QLabel#homeQueuePosition {{ color:{p['accent']}; font-size:12px; font-weight:600; }}
+    QFrame#homeQueuePanel {{ background:{p['surface']}; border:1px solid {p['border']}; border-radius:10px; }}
+    QFrame#homeQueueBook {{ background:transparent; border:0; border-radius:7px; }}
+    QFrame#homeQueueBook:hover {{ background:{p['soft']}; }}
+    QLabel#homeBookTitle[spotlight="true"] {{ font-size:17px; font-weight:600; color:{p['title']}; }}
+    QLabel#homeCoverTitle {{ font-size:13px; font-weight:600; color:{p['title']}; }}
+    QLabel#homeCoverAuthor {{ font-size:12px; color:{p['muted']}; }}
+    QWidget#homeCoverTile {{ background:transparent; }}
+    QPushButton#homePageArrow {{ background:transparent; border:1px solid {p['border']}; border-radius:6px; padding:0; min-height:0; font-size:20px; color:{p['accent']}; }}
+    QPushButton#homePageArrow:hover {{ background:{p['soft']}; }}
+    QPushButton#homePageArrow:focus {{ border:1px solid {p['accent']}; }}
+    QPushButton#homePageArrow:disabled {{ color:{p['muted']}; background:transparent; }}
+    QLabel#homeSection {{ font-size:16px; font-weight:600; color:{p['title']}; }}
+    QLabel#homeBookTitle {{ font-size:14px; font-weight:600; color:{p['title']}; }}
+    QFrame#shelfLine {{ background:{p['border']}; border:0; border-radius:2px; }}
+    QLabel#shelfGroupTitle {{ font-size:16px; font-weight:600; color:{p['title']}; }}
+    QLabel#shelfTitle {{ font-size:12px; color:{p['text']}; }}
+    QWidget#shelfBookTile {{ background:transparent; }}
+    QWidget#shelfBookTile QPushButton#coverButton:hover {{ background:{p['soft']}; border-color:{p['border']}; }}
+    QWidget#shelfBookTile QPushButton#coverButton:focus {{ border-color:{p['accent']}; }}
+    QListWidget#discoveryResults::item {{ padding:10px 8px; border-bottom:1px solid {p['border']}; }}
+    QListWidget#journalResults::item {{ padding:9px 6px; border-bottom:1px solid {p['border']}; }}
+    QListWidget#queueResults::item {{ padding:8px; border-bottom:1px solid {p['border']}; }}
     QPushButton#quiet {{ border:1px solid transparent; background:transparent; color:{p['muted']}; padding:5px 7px; }}
     QPushButton#quiet:hover {{ color:{p['onsoft']}; background:{p['soft']}; }}
     QPushButton#quiet:focus, QPushButton#viewToggle:focus, QPushButton#bookMenuButton:focus {{ border:1px solid {p['accent']}; }}
@@ -74,6 +103,7 @@ def stylesheet(theme):
     QTabWidget#detailTabs QTabBar::tab {{ background:transparent; border:0; border-bottom:2px solid transparent; padding:9px 16px; color:{p['muted']}; margin:0 2px 0 0; }}
     QTabWidget#detailTabs QTabBar::tab:selected {{ background:transparent; border:0; border-bottom:2px solid {p['accent']}; color:{p['accent']}; font-weight:600; }}
     QTabWidget#detailTabs QTabBar::tab:hover:!selected {{ background:{p['soft']}; color:{p['onsoft']}; }}
+    QFrame#detailHero {{ background:{p['surface']}; border:1px solid {p['border']}; border-radius:12px; }}
     QLabel#detailTitle {{ font-size:23px; font-weight:700; }}
     QLabel#detailSection {{ font-size:13px; font-weight:600; }}
     QPushButton#detailAuthor {{ background:transparent; color:{p['muted']}; border:1px solid transparent; padding:0; min-height:18px; text-align:left; }}
@@ -89,11 +119,14 @@ def stylesheet(theme):
     QFrame#actionPanel {{ background:{p['soft']}; border:1px solid {p['border']}; border-radius:8px; }}
     QLineEdit {{ background:{p['surface']}; color:{p['text']}; border:1px solid {p['border']}; border-radius:10px; padding:9px 11px; min-height:18px; selection-background-color:{p['accent']}; selection-color:{fg}; }}
     QScrollArea {{ background:transparent; border:0; }}
-    QScrollBar::handle:vertical:hover {{ background:{p['muted']}; }}
+    QScrollBar::handle:vertical:hover, QScrollBar::handle:horizontal:hover {{ background:{p['muted']}; }}
     QScrollBar::add-line, QScrollBar::sub-line {{ height:0; width:0; }}
     QScrollBar::add-page, QScrollBar::sub-page {{ background:transparent; }}
-    QScrollBar:horizontal {{ background:transparent; height:9px; }}
+    QScrollBar:horizontal {{ background:transparent; height:9px; margin:1px 2px; }}
     QTableWidget {{ background:{p['surface']}; alternate-background-color:{p['bg']}; border:1px solid {p['border']}; border-radius:8px; gridline-color:{p['border']}; selection-background-color:{p['soft']}; selection-color:{p['onsoft']}; }}
+    QTableWidget#libraryTable {{ outline:0; }}
+    QTableWidget#libraryTable:focus {{ border:1px solid {p['accent']}; }}
+    QTableWidget#libraryTable::item:selected {{ background:{p['soft']}; color:{p['onsoft']}; border:0; }}
     QHeaderView::section {{ background:{p['surface']}; color:{p['muted']}; border:0; border-bottom:1px solid {p['border']}; padding:10px; font-weight:600; }}
     QCheckBox {{ spacing:9px; padding:5px; }}
     QCheckBox::indicator {{ width:17px; height:17px; border:1px solid {p['muted']}; border-radius:4px; background:{p['surface']}; }}
@@ -161,7 +194,7 @@ def stylesheet(theme):
     QPushButton#bookTitleButton:focus {{ border-color:{p['accent']}; }}
     QLabel#readingStatus {{ font-size:11px; font-weight:500; }}
     QPushButton#bookMenuButton {{ background:transparent; border:1px solid transparent; padding:0; min-height:0; color:{p['title']}; font-size:17px; border-radius:7px; }}
-    QScrollBar:vertical {{ background:transparent; width:6px; margin:2px; }}
+    QScrollBar:vertical {{ background:transparent; width:9px; margin:2px 1px; }}
     QScrollBar::handle:vertical {{ border-radius:3px; min-height:30px; background:{p['scroll']}; }}
     QScrollBar::handle:horizontal {{ border-radius:3px; min-width:30px; background:{p['scroll']}; }}
     QFrame#emptyState {{ background:transparent; border:0; }}

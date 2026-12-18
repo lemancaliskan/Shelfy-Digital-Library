@@ -1,9 +1,15 @@
 """Optional local journal and recovery tools; no network calls or file uploads."""
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QImage, QPainter, QColor, QTextDocument, QFont, QTextCursor, QTextCharFormat
+from pathlib import Path
+from copy import deepcopy
+from datetime import date
+from PySide6.QtWidgets import QApplication, QFileDialog
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QListWidget, QListWidgetItem,
-                               QPlainTextEdit, QLineEdit, QAbstractItemView)
+                               QPlainTextEdit, QLineEdit, QAbstractItemView, QWidget, QSplitter)
 from modern_ui import tx, text, label, button, combo, divider, confirm_delete
 from library_features import journal_entries, search_key
+from library_tools import journal_rows, journal_text
 
 
 class JournalDialog(QDialog):
@@ -11,7 +17,8 @@ class JournalDialog(QDialog):
         super().__init__(app)
         self.app = app
         self.setWindowTitle(tx('Notlar ve alıntılar', 'Notes & quotes'))
-        self.resize(680, 560)
+        bounds=self.screen().availableGeometry()
+        self.resize(min(850,bounds.width()-36),min(600,bounds.height()-48))
         root = QVBoxLayout(self)
         root.setContentsMargins(22, 20, 22, 18)
         root.addWidget(label(self.windowTitle(), 'dialogTitle'))
@@ -23,23 +30,48 @@ class JournalDialog(QDialog):
         self.kind = combo([(text('all'), ''), (tx('Notlar', 'Notes'), 'notes'), (tx('Alıntılar', 'Quotes'), 'quotes')])
         row.addWidget(self.kind)
         root.addLayout(row)
-        self.list = QListWidget(self)
-        root.addWidget(self.list, 1)
-        self.preview = QPlainTextEdit(self)
+        controls=QHBoxLayout()
+        self.flagged=combo([(tx('Tüm kayıtlar','All entries'),False),(tx('Favori / sabitlenen','Favorites / pinned'),True)])
+        self.order=combo([(tx('En yeni','Newest'),True),(tx('En eski','Oldest'),False)])
+        controls.addWidget(self.flagged); controls.addWidget(self.order); controls.addStretch()
+        root.addLayout(controls)
+        split = QSplitter(Qt.Horizontal,self)
+        split.setChildrenCollapsible(False)
+        self.list = QListWidget(split)
+        self.list.setObjectName('journalResults')
+        self.list.setAccessibleName(tx('Not ve alıntı listesi','Notes and quotes list'))
+        self.list.setMinimumWidth(180)
+        split.addWidget(self.list)
+        panel=QWidget(split); detail=QVBoxLayout(panel); detail.setContentsMargins(10,0,0,0); detail.setSpacing(8)
+        self.entry_title=label('', 'homeBookTitle',True); detail.addWidget(self.entry_title)
+        self.entry_source=label('', 'muted',True); detail.addWidget(self.entry_source)
+        self.preview = QPlainTextEdit(panel)
         self.preview.setReadOnly(True)
+        self.preview.setAccessibleName(tx('Seçili kayıt','Selected entry'))
         self.preview.setPlaceholderText(tx('Bir kayıt seç.', 'Select an entry.'))
-        root.addWidget(self.preview, 1)
+        detail.addWidget(self.preview,1); split.addWidget(panel)
+        split.setStretchFactor(0,2); split.setStretchFactor(1,3); root.addWidget(split,1)
         self.count = label('', 'muted')
         root.addWidget(self.count)
         root.addWidget(divider())
         row = QHBoxLayout()
+        self.flag_btn=button(tx('Favori / sabitle','Favorite / pin'),self.toggle_flag)
+        self.copy_btn=button(tx('Kopyala','Copy'),self.copy_entry)
+        self.png_btn=button(tx('PNG kartı','PNG card'),self.png_card)
+        self.export_btn=button(tx('Dışa aktar','Export'),self.export_entries)
+        for b in (self.flag_btn,self.copy_btn,self.png_btn,self.export_btn):row.addWidget(b)
+        root.addLayout(row)
+        row=QHBoxLayout()
         row.addStretch()
         self.open_btn = button(tx('Kitapta düzenle', 'Edit in book'), self.open_entry, 'primary')
         row.addWidget(self.open_btn)
         row.addWidget(button(tx('Kapat', 'Close'), self.accept))
         root.addLayout(row)
+        self.rows=[]
         self.search.textChanged.connect(self.refresh)
         self.kind.currentIndexChanged.connect(self.refresh)
+        self.flagged.currentIndexChanged.connect(self.refresh)
+        self.order.currentIndexChanged.connect(self.refresh)
         self.list.currentItemChanged.connect(self.show_entry)
         self.list.itemDoubleClicked.connect(lambda _: self.open_entry())
         self.refresh()
@@ -49,20 +81,15 @@ class JournalDialog(QDialog):
         query = search_key(self.search.text())
         self.list.clear()
         self.rows = []
-        for book in self.books.values():
-            for kind, index, entry in journal_entries(book):
-                if self.kind.currentData() and self.kind.currentData() != kind:
-                    continue
-                value = str(entry.get('text') or '')
-                haystack = search_key(' '.join(str(x or '') for x in (value, book.get('title'), book.get('author'))))
-                if not all(term in haystack for term in query.split()):
-                    continue
-                caption = tx('Not', 'Note') if kind == 'notes' else tx('Alıntı', 'Quote')
-                snippet = ' '.join(value.split())
-                page = entry.get('page')
-                item = QListWidgetItem(f'{book.get("title", "")} · {caption}' + (f' · {tx("Sayfa", "Page")} {page}' if page else '') + f'\n{snippet[:110]}'+('…' if len(snippet)>110 else ''))
-                self.rows.append((book['id'], kind, index, value))
-                self.list.addItem(item)
+        for book, kind, index, entry in journal_rows(self.books.values(),self.kind.currentData(),self.flagged.currentData(),self.order.currentData()):
+            value=str(entry.get('text') or '')
+            haystack=search_key(' '.join(str(x or '') for x in (value,book.get('title'),book.get('author'))))
+            if not all(term in haystack for term in query.split()):continue
+            caption=tx('Not','Note') if kind=='notes' else tx('Alıntı','Quote')
+            mark='★ ' if entry.get('favorite') else '↑ ' if entry.get('pinned') else ''
+            snippet=' '.join(value.split()); page=entry.get('page'); stamp=entry.get('created_on')
+            item=QListWidgetItem(mark+f'{book.get("title", "")} · {caption}'+(f' · {tx("Sayfa", "Page")} {page}' if page else '')+(f' · {stamp}' if stamp else '')+'\n'+snippet[:110]+('…' if len(snippet)>110 else ''))
+            self.rows.append((book['id'],kind,index,value)); self.list.addItem(item)
         self.count.setText(tx(f'{len(self.rows)} kayıt', f'{len(self.rows)} entries'))
         if self.rows:
             self.list.setCurrentRow(0)
@@ -72,7 +99,73 @@ class JournalDialog(QDialog):
         index = self.list.currentRow()
         enabled = 0 <= index < len(getattr(self, 'rows', []))
         self.open_btn.setEnabled(enabled)
+        self.copy_btn.setEnabled(enabled); self.flag_btn.setEnabled(enabled); self.export_btn.setEnabled(bool(self.rows))
+        self.png_btn.setEnabled(enabled and self.rows[index][1]=='quotes')
+        if enabled:
+            book,kind,entry=self.selected_entry()
+            flag=entry.get('favorite' if kind=='quotes' else 'pinned')
+            self.entry_title.setText(str(book.get('title') or ''))
+            self.entry_source.setText(' · '.join(str(v) for v in (book.get('author'),tx('Alıntı','Quote') if kind=='quotes' else tx('Not','Note'),tx(f"Sayfa {entry['page']}",f"Page {entry['page']}") if entry.get('page') else '',entry.get('created_on')) if v))
+            self.flag_btn.setText(tx('Favoriden çıkar','Unfavorite') if flag and kind=='quotes' else tx('Sabitlemeyi kaldır','Unpin') if flag else tx('Favorile','Favorite') if kind=='quotes' else tx('Sabitle','Pin'))
+        if not enabled:
+            self.entry_title.clear(); self.entry_source.clear()
         self.preview.setPlainText(self.rows[index][3] if enabled else '')
+
+    def selected_entry(self):
+        book_id,kind,index,_=self.rows[self.list.currentRow()]
+        book=self.books[book_id]
+        entry=next(e for k,i,e in journal_entries(book) if k==kind and i==index)
+        return book,kind,entry
+
+    def toggle_flag(self):
+        if not 0<=self.list.currentRow()<len(self.rows):return
+        book_id,kind,index,_=self.rows[self.list.currentRow()]
+        fresh=next((b for b in self.app.db.get_all_books() if b['id']==book_id),None)
+        if fresh is None:return self.refresh()
+        entries=[deepcopy(e) for k,i,e in journal_entries(fresh) if k==kind]
+        if index>=len(entries) or entries[index].get('text')!=self.rows[self.list.currentRow()][3]:return self.refresh()
+        field='favorite' if kind=='quotes' else 'pinned'
+        entries[index][field]=not bool(entries[index].get(field))
+        if self.app.operation(lambda:self.app.db.update_book(book_id,{kind:entries})):
+            self.app.refresh(reuse_cards=True); self.refresh()
+
+    def copy_entry(self):
+        if 0<=self.list.currentRow()<len(self.rows):
+            book,kind,entry=self.selected_entry(); QApplication.clipboard().setText(journal_text(book,entry))
+
+    def export_entries(self):
+        path,selected=QFileDialog.getSaveFileName(self,tx('Not ve alıntıları kaydet','Export notes & quotes'),'','Markdown (*.md);;Text (*.txt)')
+        if not path:return
+        if Path(path).suffix.lower() not in ('.md','.txt'):
+            path+=('.md' if 'Markdown' in selected else '.txt')
+            if Path(path).exists() and not confirm_delete(self,tx('Dosyanın üzerine yaz','Overwrite file'),str(Path(path).name),tx('Üzerine yaz','Overwrite')):return
+        sections=[]
+        for bid,kind,index,_ in self.rows:
+            book=self.books[bid]; entry=next(e for k,i,e in journal_entries(book) if k==kind and i==index)
+            sections.append(journal_text(book,entry))
+        self.app.operation(lambda:Path(path).write_text('\n\n---\n\n'.join(sections),encoding='utf-8'))
+
+    def png_card(self):
+        if not 0<=self.list.currentRow()<len(self.rows):return
+        book,kind,entry=self.selected_entry()
+        if kind!='quotes':return
+        doc=QTextDocument(); font=QFont('Georgia'); font.setPixelSize(34); doc.setDefaultFont(font); doc.setPlainText(journal_text(book,entry)); doc.setTextWidth(920)
+        cursor=QTextCursor(doc); cursor.select(QTextCursor.Document); fmt=QTextCharFormat(); fmt.setForeground(QColor('#292334')); cursor.mergeCharFormat(fmt)
+        height=max(650,int(doc.size().height())+160)
+        if height>8000:
+            from modern_ui import localized_notice
+            localized_notice(self,tx('Alıntı kartı','Quote card'),tx('Bu alıntı kart için çok uzun; metin olarak dışa aktar.','This quote is too long for a card; export as text.')); return
+        path,_=QFileDialog.getSaveFileName(self,tx('Alıntı kartını kaydet','Save quote card'),'','PNG (*.png)')
+        if not path:return
+        if not path.lower().endswith('.png'):
+            path+='.png'
+            if Path(path).exists() and not confirm_delete(self,tx('Dosyanın üzerine yaz','Overwrite file'),str(Path(path).name),tx('Üzerine yaz','Overwrite')):return
+        image=QImage(1080,height,QImage.Format_ARGB32); image.fill(QColor('#F6F1FB')); painter=QPainter(image)
+        painter.setRenderHint(QPainter.Antialiasing); painter.fillRect(36,36,8,height-72,QColor('#613DC1')); painter.translate(80,(height-doc.size().height())/2); doc.drawContents(painter); painter.end()
+        def save():
+            if not image.save(path,'PNG'):raise OSError('Unable to save PNG.')
+            return True
+        self.app.operation(save)
 
     def open_entry(self):
         index = self.list.currentRow()

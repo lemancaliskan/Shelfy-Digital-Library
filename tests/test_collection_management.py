@@ -50,6 +50,24 @@ class CollectionManagementTests(TestCase):
         self.assertEqual([b['title'] for b in filter_books(books, filters={'stock': 'owned'})], ['owned'])
         self.assertEqual(len(filter_books(books)), 5)
 
+    def test_unified_loan_scope(self):
+        self.add('Incoming', ownership='borrowed_in', loan={'person': 'Ada', 'due_date': '2000-01-01'})
+        self.add('Outgoing', ownership='loaned_out', loan={'person': 'Deniz', 'due_date': '9999-01-01'})
+        self.add('Undated', ownership='loaned_out')
+        self.add('Owned', ownership='owned')
+        self.add('Wish', ownership='wishlist')
+        self.add('Returned', ownership='not_owned')
+        books = self.db.get_all_books()
+        def titles(tab='', **kwargs):
+            return {b['title'] for b in filter_books(books, scope=('loans', tab), **kwargs)}
+        self.assertEqual(titles(), {'Incoming', 'Outgoing', 'Undated'})
+        self.assertEqual(titles('borrowed_in'), {'Incoming'})
+        self.assertEqual(titles('loaned_out'), {'Outgoing', 'Undated'})
+        self.assertEqual(titles('overdue'), {'Incoming'})
+        self.assertEqual(titles(query='Deniz'), {'Outgoing'})
+        self.assertEqual(titles('loaned_out', filters={'stock': 'owned'}), set())
+        self.assertEqual(books, self.db.get_all_books())
+
     def test_loan_validation_and_return(self):
         book_id = self.add('Loan', ownership='borrowed_in', loan={'person': 'Ada', 'date': '2020-01-01', 'due_date': '2020-02-01'})
         book = self.db.get_all_books()[0]

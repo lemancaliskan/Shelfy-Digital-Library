@@ -28,7 +28,7 @@ def filter_books(books, *, scope=("all", ""), query="", filters=None, sort_by="s
     filters = filters or {}
     kind, name = scope
     query = search_key(query.strip())
-    searchable = ("title", "author", "isbn", "publisher", "category", "subcategory", "language", "summary", "review", "series")
+    searchable = ("title", "author", "isbn", "publisher", "category", "subcategory", "language", "summary", "review", "series", "translator", "edition")
 
     def matches(book):
         status = book.get("reading_status", "unread")
@@ -442,6 +442,8 @@ class JSONManager:
             changed = True
             if status is not None:
                 book.update(apply_reading(book, {'reading_status': status}))
+                if status == 'read':
+                    book.pop('queue_position',None)
             if favorite is not None:
                 book['is_favorite'] = bool(favorite)
                 book['lists'] = [name for name in book.get('lists', []) if name != 'Favorilerim']
@@ -518,9 +520,24 @@ class JSONManager:
                         updated_data['cover'] = "default" if not new_cover else new_cover
 
                 data['books'][i].update(updated_data)
+                if data['books'][i].get('reading_status') == 'read':
+                    data['books'][i].pop('queue_position',None)
                 self._save_data(data)
                 return True
         return False
+
+    def preview_metadata_merge(self, field, source, target):
+        from library_health import merge_metadata
+        _, count, rules = merge_metadata(self._load_data(), field, source, target)
+        return count, rules
+
+    def merge_metadata(self, field, source, target, *, expected=None):
+        from library_health import merge_metadata
+        candidate, count, rules = merge_metadata(self._load_data(), field, source, target)
+        if expected is not None and (count, rules) != expected:
+            raise ValueError('Library changed; preview the operation again.')
+        self._save_data(candidate)
+        return count, rules
 
     def get_custom_lists(self):
         data = self._load_data()
@@ -578,6 +595,20 @@ class JSONManager:
             data['books'].extend(book for _, book in accepted)
             self._save_data(data)
         return len(accepted)
+
+    def save_reading_queue(self, ids):
+        data = self._load_data()
+        eligible = {b['id'] for b in data['books'] if b.get('reading_status') != 'read'}
+        if not isinstance(ids, list) or any(not isinstance(i,str) or i not in eligible for i in ids) or len(ids) != len(set(ids)):
+            raise ValueError('Invalid reading queue.')
+        positions = {i:n for n,i in enumerate(ids,1)}
+        for b in data['books']:
+            if b['id'] in positions:
+                b['queue_position'] = positions[b['id']]
+            else:
+                b.pop('queue_position',None)
+        self._save_data(data)
+        return True
 
     def get_all_books(self):
         data = self._load_data()
