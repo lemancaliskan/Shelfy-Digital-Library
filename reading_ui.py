@@ -2,9 +2,9 @@
 from datetime import date
 from PySide6.QtCore import Qt, QRectF
 from PySide6.QtGui import QColor, QPainter
-from PySide6.QtWidgets import (QWidget, QDialog, QVBoxLayout, QHBoxLayout, QFormLayout,
+from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout,
     QSpinBox, QProgressBar, QListWidget, QScrollArea, QAbstractSpinBox, QGridLayout)
-from modern_ui import tx, label, button, combo, set_combo, divider, dialog_footer, themed_scroll
+from modern_ui import tx, label, button, combo, set_combo, divider, themed_scroll
 from reading_features import FORMATS, MAX_PAGES, reading_of, current_session, insights
 from theme import PALETTES
 from date_input import DateInput
@@ -330,29 +330,3 @@ class ReadingInsights(QWidget):
         self.goal_caption.setText(f"{stats['completed']} / {target}" if target else tx('İsteğe bağlı hedef belirle.', 'Set an optional goal.'))
         for widget, values in ((self.categories, stats['categories']), (self.authors, stats['authors'])):
             widget.setText('\n'.join(f'{name} · {count}' for name, count in values) or tx('Henüz veri yok.', 'No data yet.'))
-
-
-class CardPreferences(QDialog):
-    def __init__(self, parent):
-        super().__init__(parent)
-        self.app = parent
-        self.setWindowTitle(tx('Kart görünümü', 'Card appearance'))
-        self.setMinimumWidth(360)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 18, 20, 18)
-        layout.addWidget(label(tx('Kart görünümü', 'Card appearance'), 'dialogTitle'))
-        form = QFormLayout()
-        self.size = combo([(tx('Küçük', 'Small'), 'small'), (tx('Orta', 'Medium'), 'medium'), (tx('Büyük', 'Large'), 'large')])
-        self.mode = combo([(tx('Minimal', 'Minimal'), 'minimal'), (tx('Standart', 'Standard'), 'standard'), (tx('Detaylı', 'Detailed'), 'detailed')])
-        set_combo(self.size, parent.card_size)
-        set_combo(self.mode, parent.card_mode)
-        form.addRow(tx('Kart boyutu', 'Card size'), self.size)
-        form.addRow(tx('Bilgi düzeyi', 'Information density'), self.mode)
-        layout.addLayout(form)
-        layout.addWidget(label(tx('Minimal: kapak ve işlemler. Standart: mevcut kart. Detaylı: okuma ilerlemesi ve format bilgisi.',
-                                  'Minimal: cover and actions. Standard: current card. Detailed: progress and format.'), 'muted', True))
-        layout.addLayout(dialog_footer(tx('İptal', 'Cancel'), self.reject, tx('Uygula', 'Apply'), self.save))
-
-    def save(self):
-        self.app.set_card_preferences(self.size.currentData(), self.mode.currentData())
-        self.accept()

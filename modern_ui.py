@@ -1,9 +1,10 @@
 """Shared Qt controls, menus and localized dialog helpers."""
-from PySide6.QtCore import Qt, QSize
-from PySide6.QtGui import QIcon, QPalette
+from PySide6.QtCore import Qt, QSize, QPoint, QRect
+from PySide6.QtGui import QIcon, QPalette, QGuiApplication
 from PySide6.QtWidgets import QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QComboBox, QFrame, QListView, QApplication
 from translations import get_language, get_text
 from theme import ROOT
+from popup_geometry import menu_position
 
 
 def tx(tr, en):
@@ -23,6 +24,29 @@ def with_icon(widget, name, theme, white=False, size=18):
     widget.setIcon(ui_icon(name, theme, white))
     widget.setIconSize(QSize(size, size))
     return widget
+
+
+def exec_action_menu(menu, anchor):
+    """Open a menu inside the anchor monitor's usable screen area."""
+    if isinstance(anchor, QPoint):
+        rect = QRect(anchor, QSize(1, 1))
+    else:
+        rect = QRect(anchor.mapToGlobal(QPoint(0, 0)), anchor.size())
+    screen = QGuiApplication.screenAt(rect.center())
+    if screen is None:
+        parent = menu.parentWidget()
+        screen = parent.screen() if parent is not None else QGuiApplication.primaryScreen()
+    if screen is None:
+        return menu.exec(rect.bottomLeft())
+    menu.ensurePolished()
+    hint = menu.sizeHint()
+    bounds = screen.availableGeometry()
+    x, y = menu_position(
+        (rect.x(), rect.y(), rect.width(), rect.height()),
+        (hint.width(), hint.height()),
+        (bounds.x(), bounds.y(), bounds.width(), bounds.height()),
+    )
+    return menu.exec(QPoint(x, y))
 
 
 def themed_scroll(scroll, content):

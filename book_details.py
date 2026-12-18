@@ -5,7 +5,7 @@ from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, Q
     QWidget, QLabel, QTabWidget, QPlainTextEdit, QListWidget, QSpinBox, QMenu, QSizePolicy)
 from collection_features import ownership_of, loan_of, LOAN_STATES, overdue
 from collection_management_ui import ownership_caption, date_caption
-from modern_ui import tx, text, label, button, combo, set_combo, themed_scroll, divider, dialog_footer, confirm_delete, with_icon
+from modern_ui import tx, text, label, button, combo, set_combo, themed_scroll, divider, dialog_footer, confirm_delete, with_icon, exec_action_menu
 from book_card import cover_pixmap
 from library_features import rating_of
 from rating_stars import StarRating
@@ -114,7 +114,7 @@ class BookDetails(QDialog):
                                   (tx('Sahiplik ve ödünç', 'Ownership and loans'), parent.manage_loan),
                                   (parent.favorite_action_text(book), parent.favorite)]:
             menu.addAction(caption, lambda checked=False, fn=callback: self.navigate(fn, book))
-        more.setMenu(menu)
+        more.clicked.connect(lambda: exec_action_menu(menu, more))
         title_row.addWidget(more, 0, Qt.AlignTop)
         info.addLayout(title_row)
         author = str(book.get('author') or '')

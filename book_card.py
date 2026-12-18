@@ -2,7 +2,7 @@
 from pathlib import Path
 import hashlib
 from PySide6.QtCore import Qt, QSize, QRectF, QVariantAnimation, QEasingCurve
-from PySide6.QtGui import QColor, QFont, QIcon, QImageReader, QPainter, QPen, QPixmap, QPainterPath
+from PySide6.QtGui import QColor, QFont, QIcon, QImageReader, QPainter, QPen, QPixmap, QPainterPath, QPixmapCache
 from PySide6.QtWidgets import QCheckBox, QWidget, QFrame, QVBoxLayout, QHBoxLayout, QGraphicsDropShadowEffect
 from assets_manager import ACCENT_COLOR
 from theme import PALETTES
@@ -22,9 +22,19 @@ STATUS_COLORS = {
 
 def cover_pixmap(book, size, theme):
     """Preserve original aspect ratio; generate a designed cover only if absent."""
+    path = book.get('cover') or ''
+    try:
+        stat = Path(path).stat() if path and path != 'default' else None
+    except OSError:
+        stat = None
+    fingerprint = (path, stat.st_mtime_ns if stat else None, stat.st_size if stat else None,
+                   size.width(), size.height(), theme, book.get('title'), book.get('author'))
+    key = 'shelfy-cover-' + hashlib.sha256(repr(fingerprint).encode('utf-8')).hexdigest()
+    cached = QPixmap()
+    if QPixmapCache.find(key, cached) and not cached.isNull():
+        return cached
     target = QPixmap(size)
     target.fill(Qt.transparent)
-    path = book.get('cover') or ''
     image = None
     if path and path != 'default' and not str(path).startswith(('http://', 'https://')) and Path(path).is_file():
         reader = QImageReader(str(path))
@@ -93,15 +103,17 @@ def cover_pixmap(book, size, theme):
             )
             painter.drawLine(int(w*.38), int(h*.17), int(w*.62), int(h*.17))
     painter.end()
+    QPixmapCache.insert(key, target)
     return target
 
 
 class BookCard(QWidget):
     """Responsive cover-first card; fixed slot keeps neighbours stable on hover."""
-    def __init__(self, book, theme, open_book, quick_menu=None, parent=None, selection_callback=None, selected=False, mode="standard"):
+    def __init__(self, book, theme, open_book, quick_menu=None, parent=None, selection_callback=None, selected=False, mode="standard", animations=True):
         super().__init__(parent)
         self.book = book
         self.mode = mode
+        self.animations = animations
         self.selection_callback = selection_callback
         self.theme = theme
         self.setObjectName('cardSlot')
@@ -140,8 +152,9 @@ class BookCard(QWidget):
         lay.addWidget(self.author)
         self.rating_label = label('', 'cardRating')
         self.rating_label.setFixedHeight(15)
-        self.update_rating()
+        # Attach before setVisible(): a parentless label would become a window.
         lay.addWidget(self.rating_label)
+        self.update_rating()
         self.progress_caption = label('', 'muted')
         self.progress_caption.setFixedHeight(16)
         self.progress_bar = progress_bar()
@@ -177,7 +190,7 @@ class BookCard(QWidget):
             )
             self.more = more
             more.setFixedSize(28, 28)
-            more.clicked.connect(lambda: quick_menu(book, more.mapToGlobal(more.rect().bottomLeft())))
+            more.clicked.connect(lambda: quick_menu(book, more))
             row.addWidget(more)
         lay.addLayout(row)
         if self.mode == 'minimal':
@@ -296,6 +309,10 @@ class BookCard(QWidget):
         if active:
             self._effect.setEnabled(True)
         self._anim.stop()
+        if not self.animations:
+            self._lift(0.0)
+            self._effect.setEnabled(False)
+            return
         self._anim.setStartValue(self._lift_amount)
         self._anim.setEndValue(5.0 if active else 0.0)
         self._anim.start()
