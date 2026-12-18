@@ -1,15 +1,16 @@
 """Shelfy main window, navigation and library actions."""
 import sys
-from PySide6.QtCore import Qt, QSettings, QSize, QTimer
+from pathlib import Path
+from PySide6.QtCore import Qt, QSettings, QSize, QTimer, QLockFile
 from PySide6.QtGui import QIcon, QShortcut, QKeySequence
-from PySide6.QtWidgets import QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLineEdit, QScrollArea, QLabel, QTableWidgetItem, QStackedWidget, QDialog, QCheckBox, QMenu, QToolTip
-from data_manager import JSONManager, filter_books, is_favorite, normalize
+from PySide6.QtWidgets import QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLineEdit, QScrollArea, QLabel, QTableWidgetItem, QStackedWidget, QDialog, QCheckBox, QMenu, QToolTip, QFileDialog
+from data_manager import JSONManager, filter_books, is_favorite, normalize, get_base_path
 from theme import ROOT, stylesheet, apply_palette
-from modern_ui import tx, text, label, button, combo, set_combo, ui_icon, with_icon, themed_scroll, divider, dialog_footer, confirm_delete, localized_notice
+from modern_ui import tx, text, label, button, combo, set_combo, ui_icon, with_icon, themed_scroll, divider, dialog_footer, confirm_delete, localized_notice, exec_action_menu
 from book_card import BookCard, cover_pixmap, GRID_GAP
-from reading_ui import ReadingInsights, CardPreferences, CARD_SIZES, CARD_MODES
+from reading_ui import ReadingInsights, CARD_SIZES, CARD_MODES
 from book_dialog import BookDialog
-from library_view import build_sidebar, build_main_area
+from library_view import build_sidebar, build_main_area, loan_tabs
 from translations import set_language, get_language
 
 from library_features import APP_VERSION, smart_matches
@@ -17,7 +18,9 @@ from book_details import BookDetails
 from collection_dialog import SmartCollectionDialog
 from bulk_dialog import BulkDialog
 from collection_features import ownership_of, loan_of, overdue
-from collection_management_ui import (LoanDialog, ownership_caption, date_caption, filter_fields, filter_options, import_csv, export_csv)
+from collection_management_ui import (LoanDialog, ownership_caption, date_caption, filter_fields, filter_options, SORT_KEYS)
+from settings_ui import SettingsPage, setting_bool
+from backup_manager import automatic_backup, restore_backup, restore_json_backup
 PAGE_SIZE = 48
 
 
@@ -25,12 +28,18 @@ class App(QMainWindow):
     def __init__(self):
         super().__init__()
         self.settings = QSettings('Shelfy', 'DigitalLibrary')
-        self.theme = self.settings.value('theme', 'Light')
-        if self.theme not in ('Light', 'Dark'):
-            self.theme = 'Light'
+        self.theme_preference = self.settings.value('theme', 'Light')
+        if self.theme_preference not in ('Light', 'Dark', 'System'):
+            self.theme_preference = 'Light'
+        self.theme = self.resolve_theme()
+        self.animations = setting_bool(self.settings, 'animations')
+        self.remember_view = setting_bool(self.settings, 'remember_view')
+        self.default_sort = self.settings.value('default_sort', 'sort_newest')
+        if self.default_sort not in SORT_KEYS:
+            self.default_sort = 'sort_newest'
         lang = self.settings.value('language', 'TR')
         set_language(lang if lang in ('TR', 'EN') else 'TR')
-        self.view = self.settings.value('view', 'grid')
+        self.view = self.settings.value('view', 'grid') if self.remember_view else 'grid'
         self.view = self.view if self.view in ('grid', 'table') else 'grid'
         self.card_size = self.settings.value('card_size', 'medium')
         self.card_size = self.card_size if self.card_size in CARD_SIZES else 'medium'
@@ -42,7 +51,7 @@ class App(QMainWindow):
         self.scope = ('all', '')
         self.query = ''
         self.filters = {key: '' for key, _ in filter_fields()}
-        self.sort = 'sort_newest'
+        self.sort = self.default_sort
         self.page = 0
         self.cards = []
         self.columns = 0
@@ -75,6 +84,7 @@ class App(QMainWindow):
         self._shell.setObjectName('canvas')
         self.setCentralWidget(self._shell)
         self._build_ui()
+        QApplication.instance().styleHints().colorSchemeChanged.connect(self.system_theme_changed)
         for key, callback in [('Ctrl+N', self.add_book), ('Ctrl+F', self.focus_search), ('Ctrl+L', self.create_list), ('Escape', self.clear_filters)]:
             sc = QShortcut(QKeySequence(key), self)
             sc.setContext(Qt.ShortcutContext.WindowShortcut)
@@ -85,6 +95,8 @@ class App(QMainWindow):
         if not event.isAccepted():
             return
         self._closing = True
+        if hasattr(self, 'backup_timer'):
+            self.backup_timer.stop()
         self.search_timer.stop()
         self.resize_timer.stop()
         for shortcut in self.findChildren(QShortcut):
@@ -135,6 +147,8 @@ class App(QMainWindow):
         self.insights_page = ReadingInsights(self)
         self.content_pages.addWidget(self.library_page)
         self.content_pages.addWidget(self.insights_page)
+        self.settings_page = SettingsPage(self)
+        self.content_pages.addWidget(self.settings_page)
         layout.addWidget(self.content_pages, 1)
         self._shell.addWidget(root)
         self._shell.setCurrentWidget(root)
@@ -196,7 +210,7 @@ class App(QMainWindow):
                 self.theme
             )
             b.setCheckable(True)
-            b.setFixedHeight(38)
+            b.setFixedHeight(34)
             count = sum(name in x.get('lists', []) for x in books)
             suffix =f'  ·  {count}'
             b.setText(b.fontMetrics().elidedText(
@@ -213,11 +227,10 @@ class App(QMainWindow):
             name = entry['name']
             b = with_icon(button(name, lambda checked=False, n=name: self.select_scope('smart', n), 'nav', name), 'filter', self.theme)
             b.setCheckable(True)
-            b.setFixedHeight(38)
+            b.setFixedHeight(34)
             self.list_layout.addWidget(b)
             self.nav[('smart', name)] = b
         self.list_layout.addStretch()
-        self.list_scroll.setMaximumHeight(min(180, 42*(len(self.db.get_custom_lists())+len(smart)) + (22 if smart else 0)))
         self.list_scroll.setVisible(self.collections_expanded and bool(self.db.get_custom_lists() or self.db.get_smart_collections()))
 
     def select_metric(self, key):
@@ -225,10 +238,17 @@ class App(QMainWindow):
         self.scope = (key, '')
         self.clear_filters()
 
+    def select_loan_tab(self, name):
+        if name in self.loan_tab_buttons:
+            self.select_scope('loans', name)
+
     def select_scope(self, key, name=''):
-        returning = self.content_pages.currentWidget() is self.insights_page
+        # Older callers can still select a loan direction directly.
+        if key in ('borrowed', 'borrowed_in'):
+            key, name = 'loans', 'loaned_out' if key == 'borrowed' else 'borrowed_in'
+        returning = self.content_pages.currentWidget() is not self.library_page
         self.content_pages.setCurrentWidget(self.library_page)
-        self.insights_btn.setChecked(False)
+        self.update_navigation()
         if returning and self.scope == (key, name):
             self.refresh(reuse_cards=True)
             self.resize_timer.start()
@@ -237,8 +257,11 @@ class App(QMainWindow):
         self.scope = (key, name)
         self.filters['status'] = ''
         self.filters['stock'] = ''
+        self.filters['loan_due'] = ''
         self.page = 0
         self.refresh()
+        if returning:
+            self.resize_timer.start()
 
     def search_changed(self, value):
         if self._closing:
@@ -275,12 +298,15 @@ class App(QMainWindow):
 
     def toggle_theme(self):
         self.theme = 'Dark' if self.theme == 'Light' else 'Light'
-        self.settings.setValue('theme', self.theme)
+        self.theme_preference = self.theme
+        self.settings.setValue('theme', self.theme_preference)
+        set_combo(self.settings_page.theme, self.theme_preference)
         self.update_preferences_in_place()
 
     def toggle_language(self):
         set_language('EN' if get_language() == 'TR' else 'TR')
         self.settings.setValue('language', get_language())
+        set_combo(self.settings_page.language, get_language())
         self.update_preferences_in_place()
 
     def update_footer(self):
@@ -307,13 +333,15 @@ class App(QMainWindow):
             self.library_label.setText(tx('KÜTÜPHANE', 'LIBRARY'))
             captions = {'all': tx('Tüm kitaplar', 'All books'), 'in_progress': text('in_progress'),
                       'unread': text('unread'), 'read': text('read'), 'favorites': tx('Favoriler', 'Favorites'),
-                      'borrowed': text('borrowed'), 'borrowed_in': text('borrowed_in'), 'wishlist': text('wishlist')}
+                      'loans': tx('Ödünç durumu', 'Loan status'), 'wishlist': text('wishlist')}
             for (key, name), b in self.nav.items():
                 if key in ('list', 'smart'):
                     icon(b, 'collection' if key == 'list' else 'filter')
                 else:
                     b.setText(captions[key])
-                    icon(b, key)
+                    icon(b, 'borrowed' if key == 'loans' else key)
+            for key, caption in loan_tabs():
+                self.loan_tab_buttons[key].setText(caption)
             self.collections_toggle.setText(tx('KOLEKSİYONLAR', 'COLLECTIONS'))
             self.update_collections_toggle_icon()
             icon(self.collection_add, 'plus')
@@ -326,10 +354,8 @@ class App(QMainWindow):
             self.update_footer()
             self.insights_btn.setText(tx('Okuma istatistikleri', 'Reading insights'))
             icon(self.insights_btn, 'insights')
-            self.card_prefs_btn.setText(tx('Kart görünümü', 'Card appearance'))
-            icon(self.card_prefs_btn, 'appearance')
-            self.transfer_btn.setText(tx('CSV aktarımı', 'CSV transfer'))
-            icon(self.transfer_btn, 'transfer')
+            self.settings_btn.setText(tx('Ayarlar', 'Settings'))
+            icon(self.settings_btn, 'settings')
             self.select_btn.setText(tx('Seç', 'Select'))
             self.smart_edit.setText(tx('Kurallar', 'Rules'))
             self.select_page_btn.setText(tx('Bu sayfayı seç', 'Select page'))
@@ -341,6 +367,7 @@ class App(QMainWindow):
             icon(self.undo_reopen, 'undo')
             tip(self.undo_reopen, tx('Son silme bildirimini göster', 'Show last deletion'))
             self.insights_page.update_preferences()
+            self.settings_page.update_preferences()
             self.rebuild_lists()
             self.add_btn.setText(text('add_book'))
             icon(self.add_btn, 'plus', True)
@@ -401,12 +428,55 @@ class App(QMainWindow):
 
     def update_navigation(self):
         showing_library = self.content_pages.currentWidget() is self.library_page
-        self.insights_btn.setChecked(not showing_library)
+        self.insights_btn.setChecked(self.content_pages.currentWidget() is self.insights_page)
+        self.settings_btn.setChecked(self.content_pages.currentWidget() is self.settings_page)
+        active_scope = ('loans', '') if self.scope[0] == 'loans' else self.scope
         for key, nav in self.nav.items():
-            nav.setChecked(showing_library and key == self.scope)
+            nav.setChecked(showing_library and key == active_scope)
+        self.loan_tabs_panel.setVisible(self.scope[0] == 'loans')
+        for key, tab in self.loan_tab_buttons.items():
+            tab.setChecked(self.scope == ('loans', key))
 
-    def open_card_preferences(self):
-        CardPreferences(self).exec()
+    def resolve_theme(self):
+        if self.theme_preference == 'System':
+            return 'Dark' if QApplication.instance().styleHints().colorScheme() == Qt.ColorScheme.Dark else 'Light'
+        return self.theme_preference
+
+    def system_theme_changed(self, *_):
+        if not self._closing and self.theme_preference == 'System':
+            theme = self.resolve_theme()
+            if theme != self.theme:
+                self.theme = theme
+                self.update_preferences_in_place()
+
+    def open_settings(self):
+        self.content_pages.setCurrentWidget(self.settings_page)
+        self.update_navigation()
+
+    def apply_settings(self, dialog):
+        self.theme_preference = dialog.theme.currentData()
+        self.theme = self.resolve_theme()
+        set_language(dialog.language.currentData())
+        self.animations = dialog.animations.isChecked()
+        self.remember_view = dialog.remember.isChecked()
+        self.card_size = dialog.size.currentData()
+        self.card_mode = dialog.mode.currentData()
+        self.default_sort = dialog.sort.currentData()
+        self.sort = self.default_sort
+        self.sort_combo.blockSignals(True)
+        set_combo(self.sort_combo, self.sort)
+        self.sort_combo.blockSignals(False)
+        for key, value in {'theme': self.theme_preference, 'language': get_language(), 'animations': self.animations,
+                           'remember_view': self.remember_view, 'card_size': self.card_size, 'card_mode': self.card_mode,
+                           'default_sort': self.default_sort, 'automatic_backup': dialog.auto.isChecked()}.items():
+            self.settings.setValue(key, value)
+        self.settings.sync()
+        self.clear_cards()
+        self.update_preferences_in_place()
+        if dialog.auto.isChecked():
+            self.schedule_backup()
+        elif hasattr(self, 'backup_timer'):
+            self.backup_timer.stop()
 
     def set_card_preferences(self, size, mode):
         if size not in CARD_SIZES or mode not in CARD_MODES:
@@ -414,7 +484,44 @@ class App(QMainWindow):
         self.card_size, self.card_mode = size, mode
         self.settings.setValue('card_size', size)
         self.settings.setValue('card_mode', mode)
+        set_combo(self.settings_page.size, size)
+        set_combo(self.settings_page.mode, mode)
         self.refresh()
+
+    def after_restore(self):
+        self.selected_ids.clear()
+        self.selecting = False
+        self.scope = ('all', '')
+        self.query = ''
+        self.search.blockSignals(True)
+        self.search.clear()
+        self.search.blockSignals(False)
+        self.filters = {key: '' for key, _ in filter_fields()}
+        self.page = 0
+        if self.content_pages.currentWidget() is not self.settings_page:
+            self.content_pages.setCurrentWidget(self.library_page)
+        self.rebuild_lists()
+        self.refresh()
+
+    def schedule_backup(self):
+        if not setting_bool(self.settings, 'automatic_backup') or self._closing:
+            return
+        if not hasattr(self, 'backup_timer'):
+            self.backup_timer = QTimer(self)
+            self.backup_timer.setSingleShot(True)
+            self.backup_timer.timeout.connect(self.run_automatic_backup)
+        self.backup_timer.start(1500)
+
+    def run_automatic_backup(self):
+        if self._closing or not setting_bool(self.settings, 'automatic_backup'):
+            return
+        try:
+            automatic_backup(self.db)
+        except Exception as error:
+            self.statusBar().showMessage(tx('Otomatik yedekleme başarısız: ', 'Automatic backup failed: ') + str(error), 12000)
+        finally:
+            if not self._closing and setting_bool(self.settings, 'automatic_backup'):
+                self.backup_timer.start(60 * 60 * 1000)
 
     def set_view(self, view):
         self.view = view
@@ -424,8 +531,6 @@ class App(QMainWindow):
     def update_filters(self, books):
         for key, w in self.filter_widgets.items():
             w.blockSignals(True)
-            w.clear()
-            w.addItem(text('all'), '')
             static_choices = filter_options(key)
             if static_choices is not None:
                 choices = static_choices
@@ -434,8 +539,11 @@ class App(QMainWindow):
             else:
                 values = {str(b.get(key)) for b in books if b.get(key) and (key != 'subcategory' or not self.filters['category'] or b.get('category') == self.filters['category'])}
                 choices = [(v, v) for v in sorted(values, key=normalize)]
-            for n, v in choices:
-                w.addItem(n, v)
+            choices = [(text('all'), '')] + choices
+            if [(w.itemText(i), w.itemData(i)) for i in range(w.count())] != choices:
+                w.clear()
+                for n, v in choices:
+                    w.addItem(n, v)
             if w.findData(self.filters[key]) < 0:
                 self.filters[key] = ''
             set_combo(w, self.filters[key])
@@ -474,7 +582,7 @@ class App(QMainWindow):
                     max(45, 140-nav.fontMetrics().horizontalAdvance(suffix))
                 )+suffix)
         key, name = self.scope
-        self.heading.setText(name if key in ('list', 'smart') else {'all': tx('Kütüphanem', 'My library'), 'favorites': tx('Favoriler', 'Favorites'), 'borrowed': text('borrowed'), 'borrowed_in': text('borrowed_in'), 'wishlist': text('wishlist'), 'read': text('read'), 'unread': text('unread'), 'in_progress': text('in_progress')}[key])
+        self.heading.setText(name if key in ('list', 'smart') else {'all': tx('Kütüphanem', 'My library'), 'favorites': tx('Favoriler', 'Favorites'), 'loans': tx('Ödünç durumu', 'Loan status'), 'wishlist': text('wishlist'), 'read': text('read'), 'unread': text('unread'), 'in_progress': text('in_progress')}[key])
         self.list_delete.setVisible(key in ('list', 'smart'))
         self.smart_edit.setVisible(key == 'smart')
         self.update_navigation()
@@ -531,7 +639,8 @@ class App(QMainWindow):
                 parent=self.grid_body,
                 selection_callback=self.set_selected if self.selecting else None,
                 selected=b['id'] in self.selected_ids,
-                mode=self.card_mode
+                mode=self.card_mode,
+                animations=self.animations
             ) for b in self.shown]
             self.columns = 0
             self.reflow()
@@ -544,7 +653,7 @@ class App(QMainWindow):
             self.stack.setCurrentIndex(1)
             self._rendering_table = True
             self.table.setRowCount(len(self.shown))
-            loan_view = self.scope[0] in ('borrowed', 'borrowed_in')
+            loan_view = self.scope[0] == 'loans'
             headers = [tx('Kitap', 'Book'), tx('Yazar', 'Author'), tx('Kişi', 'Person'), tx('Ödünç tarihi', 'Loan date'), tx('İade tarihi', 'Due date'), tx('Sahiplik', 'Ownership')] if loan_view else [tx('Kitap', 'Book'), tx('Yazar', 'Author'), tx('Kategori', 'Category'), tx('Durum', 'Status'), tx('Dil', 'Language'), tx('Sahiplik', 'Ownership')]
             self.table.setHorizontalHeaderLabels(headers)
             for r, b in enumerate(self.shown):
@@ -701,7 +810,7 @@ class App(QMainWindow):
             return
         self.book_menu(self.shown[row], self.table.viewport().mapToGlobal(pos))
 
-    def book_menu(self, b, pos):
+    def book_menu(self, b, anchor):
         m = QMenu(self)
         m.addAction(tx('Detaylar', 'Details'), lambda: self.open_book(b))
         m.addAction(tx('Okuma ilerlemesi', 'Reading progress'), lambda: self.open_reading(b))
@@ -710,19 +819,13 @@ class App(QMainWindow):
         m.addAction(text('manage_lists'), lambda: self.manage_lists(b))
         m.addAction(tx('Sahiplik ve ödünç', 'Ownership and loans'), lambda: self.manage_loan(b))
         m.addAction(tx('Sil', 'Delete'), lambda: self.delete_book(b))
-        m.exec(pos)
+        exec_action_menu(m, anchor)
 
     def manage_loan(self, book):
         dialog = LoanDialog(self, book)
         if dialog.exec() == QDialog.DialogCode.Accepted and self.operation(lambda: self.db.update_book(book['id'], dialog.result_data)):
             self.refresh()
             self.statusBar().showMessage(tx('Sahiplik güncellendi.', 'Ownership updated.'), 3000)
-
-    def open_transfer_menu(self):
-        menu = QMenu(self)
-        menu.addAction(tx('CSV içe aktar', 'Import CSV'), lambda: import_csv(self))
-        menu.addAction(tx('CSV dışa aktar', 'Export CSV'), lambda: export_csv(self))
-        menu.exec(self.transfer_btn.mapToGlobal(self.transfer_btn.rect().topLeft()))
 
     def open_book(self, book):
         BookDetails(self, book).exec()
@@ -817,7 +920,7 @@ class App(QMainWindow):
         menu = QMenu(self)
         menu.addAction(tx('Manuel koleksiyon', 'Manual collection'), self.create_list)
         menu.addAction(tx('Akıllı koleksiyon', 'Smart collection'), self.create_smart_collection)
-        menu.exec(self.collection_add.mapToGlobal(self.collection_add.rect().bottomLeft()))
+        exec_action_menu(menu, self.collection_add)
 
     def create_smart_collection(self):
         self.smart_collection_dialog()
@@ -996,8 +1099,33 @@ def run():
     app.setApplicationVersion(APP_VERSION)
     app.setQuitOnLastWindowClosed(True)
     app.setWindowIcon(application_icon())
+    root = Path(get_base_path()) / 'data'
+    root.mkdir(parents=True, exist_ok=True)
+    lock = QLockFile(str(root / 'library.lock'))
+    lock.setStaleLockTime(0)
+    if not lock.tryLock(0):
+        localized_notice(None, 'Shelfy', 'Shelfy is already open or the library is locked. / Shelfy zaten açık veya kütüphane kilitli.')
+        return 1
+    db = JSONManager()
+    try:
+        db._load_data()
+    except (ValueError, OSError) as error:
+        if not confirm_delete(None, 'Shelfy', 'Kütüphane okunamadı. Yedek dosyası seçmek ister misin? / Library could not be read. Select a backup?\n' + str(error), 'Geri yükle / Restore'):
+            return 1
+        path, _ = QFileDialog.getOpenFileName(None, 'Shelfy backup', str(root), 'Shelfy backups (*.zip *.bak *.json)')
+        if not path:
+            return 1
+        try:
+            if path.lower().endswith('.zip'):
+                restore_backup(db, path)
+            else:
+                restore_json_backup(db, path)
+        except Exception as restore_error:
+            localized_notice(None, 'Shelfy', str(restore_error))
+            return 1
     window = App()
     window.show()
+    window.schedule_backup()
     # Recover a window saved on a monitor that is no longer connected.
     if not any(screen.availableGeometry().intersects(window.frameGeometry()) for screen in app.screens()):
         screen = app.primaryScreen()
@@ -1006,4 +1134,7 @@ def run():
             area = screen.availableGeometry()
             window.resize(min(1240, area.width()), min(820, area.height()))
             window.move(area.topLeft())
-    return app.exec()
+    try:
+        return app.exec()
+    finally:
+        lock.unlock()

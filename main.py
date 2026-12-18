@@ -23,7 +23,7 @@ def windowed_interpreter(root, executable):
 
 def launch_windowed():
     """Use pythonw.exe for the GUI; do not change Windows console or input settings."""
-    if sys.platform != "win32":
+    if sys.platform != "win32" or getattr(sys, "frozen", False):
         return False
     target = windowed_interpreter(ROOT, sys.executable)
     if os.path.normcase(os.path.abspath(sys.executable)) == os.path.normcase(os.path.abspath(target)):

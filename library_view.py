@@ -11,6 +11,15 @@ from translations import get_language
 from collection_management_ui import SORT_KEYS, filter_fields
 
 
+def loan_tabs():
+    return (
+        ('', tx('Tümü', 'All')),
+        ('borrowed_in', tx('Ödünç aldım', 'Borrowed')),
+        ('loaned_out', tx('Ödünç verdim', 'Loaned')),
+        ('overdue', tx('Gecikenler', 'Overdue')),
+    )
+
+
 def build_sidebar(self):
     side = QFrame()
     side.setObjectName('sidebar')
@@ -37,8 +46,8 @@ def build_sidebar(self):
     self.library_label = label(tx('KÜTÜPHANE', 'LIBRARY'), 'eyebrow')
     sl.addWidget(self.library_label)
     self.nav = {}
-    for key, caption in [('all', tx('Tüm kitaplar', 'All books')), ('in_progress', text('in_progress')), ('unread', text('unread')), ('read', text('read')), ('favorites', tx('Favoriler', 'Favorites')), ('wishlist', text('wishlist')), ('borrowed_in', text('borrowed_in')), ('borrowed', text('borrowed'))]:
-        b = with_icon(button(caption, lambda checked=False, k=key: self.select_scope(k), 'nav'), key, self.theme)
+    for key, caption in [('all', tx('Tüm kitaplar', 'All books')), ('in_progress', text('in_progress')), ('unread', text('unread')), ('read', text('read')), ('favorites', tx('Favoriler', 'Favorites')), ('wishlist', text('wishlist')), ('loans', tx('Ödünç durumu', 'Loan status'))]:
+        b = with_icon(button(caption, lambda checked=False, k=key: self.select_scope(k), 'nav'), 'borrowed' if key == 'loans' else key, self.theme)
         b.setCheckable(True)
         b.setFixedHeight(34)
         sl.addWidget(b)
@@ -47,7 +56,13 @@ def build_sidebar(self):
     self.insights_btn.setCheckable(True)
     self.insights_btn.setFixedHeight(34)
     sl.addWidget(self.insights_btn)
-    sl.addSpacing(8)
+    self.settings_btn = with_icon(button(tx('Ayarlar', 'Settings'), self.open_settings, 'nav'), 'settings', self.theme)
+    self.settings_btn.setCheckable(True)
+    self.settings_btn.setFixedHeight(34)
+    sl.addWidget(self.settings_btn)
+    sl.addSpacing(3)
+    sl.addWidget(divider())
+    sl.addSpacing(3)
     row = QHBoxLayout()
     row.setSpacing(4)
     self.collections_toggle = button(
@@ -76,8 +91,8 @@ def build_sidebar(self):
     self.list_scroll.viewport().setAttribute(Qt.WA_StyledBackground, True)
     self.list_scroll.setWidgetResizable(True)
     self.list_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-    self.list_scroll.setMinimumHeight(0)
-    self.list_scroll.setMaximumHeight(150)
+    self.list_scroll.setMinimumHeight(104)
+    self.list_scroll.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
     self.list_body = QWidget()
     self.list_body.setObjectName("listBody")
     self.list_body.setAttribute(Qt.WA_StyledBackground, True)
@@ -85,16 +100,11 @@ def build_sidebar(self):
     self.list_layout.setContentsMargins(0, 0, 0, 0)
     self.list_layout.setSpacing(4)
     self.list_scroll.setWidget(self.list_body)
-    self.list_scroll.setVisible(self.collections_expanded)
     sl.addWidget(self.list_scroll, 1)
-    sl.addStretch(2)
+    self.list_scroll.setVisible(self.collections_expanded)
+    # Let collections occupy the available space; the spacer fills it only when hidden.
+    sl.addStretch(0)
     sl.addWidget(divider())
-    self.card_prefs_btn = with_icon(button(tx('Kart görünümü', 'Card appearance'), self.open_card_preferences, 'nav'), 'appearance', self.theme, size=16)
-    self.card_prefs_btn.setFixedHeight(30)
-    sl.addWidget(self.card_prefs_btn)
-    self.transfer_btn = with_icon(button(tx('CSV aktarımı', 'CSV transfer'), self.open_transfer_menu, 'nav'), 'transfer', self.theme, size=16)
-    self.transfer_btn.setFixedHeight(30)
-    sl.addWidget(self.transfer_btn)
     prefs = QHBoxLayout()
     prefs.setSpacing(6)
     theme_name = tx('Açık tema', 'Light theme') if self.theme == 'Dark' else tx('Koyu tema', 'Dark theme')
@@ -149,6 +159,7 @@ def build_main_area(self):
     ml.setContentsMargins(24, 20, 24, 14)
     ml.setSpacing(9)
     build_header(self, ml)
+    build_loan_tabs(self, ml)
     build_toolbar(self, ml)
     build_filters(self, ml)
     build_results(self, ml)
@@ -201,6 +212,25 @@ def build_header(self, ml):
     self.add_btn = add
     ml.addLayout(top)
     ml.addSpacing(4)
+
+
+def build_loan_tabs(self, ml):
+    self.loan_tabs_panel = QWidget()
+    row = QHBoxLayout(self.loan_tabs_panel)
+    row.setContentsMargins(0, 2, 0, 6)
+    row.setSpacing(12)
+    self.loan_tab_buttons = {}
+    for key, caption in loan_tabs():
+        tab = button(caption, lambda checked=False, k=key: self.select_loan_tab(k), 'loanTab')
+        tab.setCheckable(True)
+        tab.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        tab.setFixedHeight(46)
+        tab.setMinimumWidth(82)
+        row.addWidget(tab)
+        self.loan_tab_buttons[key] = tab
+    row.addStretch()
+    self.loan_tabs_panel.hide()
+    ml.addWidget(self.loan_tabs_panel)
 
 
 def build_toolbar(self, ml):

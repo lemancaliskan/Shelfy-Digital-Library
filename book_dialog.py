@@ -97,7 +97,11 @@ class BookDialog(QDialog):
         self.status = combo(statuses)
         set_combo(self.status, self.book.get('reading_status', 'unread'))
         self.stock = combo(ownership_options())
-        initial_stock = ownership_of(self.book) if book else {'wishlist': 'wishlist', 'borrowed_in': 'borrowed_in', 'borrowed': 'loaned_out'}.get(parent.scope[0], 'owned')
+        scope, direction = parent.scope
+        default_stock = 'wishlist' if scope == 'wishlist' else 'owned'
+        if scope == 'loans' and direction in ('borrowed_in', 'loaned_out'):
+            default_stock = direction
+        initial_stock = ownership_of(self.book) if book else default_stock
         set_combo(self.stock, initial_stock)
         form = QFormLayout()
         form.addRow(text('reading_status').capitalize(), self.status)

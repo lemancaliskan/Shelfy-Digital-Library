@@ -1,4 +1,5 @@
 """Local JSON persistence, cover storage and library queries."""
+import copy
 import hashlib
 import json
 import os
@@ -6,8 +7,9 @@ import uuid
 import shutil
 import sys
 import tempfile
+from pathlib import Path
 from reading_features import apply_reading, reading_of
-from collection_features import ownership_of, ownership_changes, loan_of, overdue, preview_catalog
+from collection_features import LOAN_STATES, ownership_of, ownership_changes, loan_of, overdue, preview_catalog
 from library_features import APP_VERSION, SCHEMA_VERSION, canonical, isbn_key, rating_of, smart_matches, validate_rules
 
 
@@ -37,6 +39,13 @@ def filter_books(books, *, scope=("all", ""), query="", filters=None, sort_by="s
             return False
         if kind in ("borrowed", "borrowed_in", "wishlist") and state != {"borrowed": "loaned_out", "borrowed_in": "borrowed_in", "wishlist": "wishlist"}[kind]:
             return False
+        if kind == "loans":
+            if state not in LOAN_STATES:
+                return False
+            if name in LOAN_STATES and state != name:
+                return False
+            if name == "overdue" and not overdue(book):
+                return False
         if kind == "smart" and not smart_matches(book, smart_rules or {}):
             return False
         if kind == "list" and name not in book.get("lists", []):
@@ -86,26 +95,42 @@ def filter_books(books, *, scope=("all", ""), query="", filters=None, sort_by="s
 
 def get_base_path():
     if getattr(sys, 'frozen', False):
-        return os.path.dirname(sys.executable)
+        return os.path.join(os.environ.get('LOCALAPPDATA') or os.path.expanduser('~'), 'Shelfy') if sys.platform == 'win32' else os.path.join(os.path.expanduser('~'), '.local', 'share', 'Shelfy')
     return os.path.dirname(os.path.abspath(__file__))
 
 
 class JSONManager:
     def __init__(self):
         self.base_dir = get_base_path()
+        self._cache = None
+        self._cache_signature = None
         self.data_folder = os.path.join(self.base_dir, 'data')
         self.db_path = os.path.join(self.data_folder, 'library.json')
         self.covers_folder = os.path.join(self.data_folder, 'covers')
 
         os.makedirs(self.covers_folder, exist_ok=True)
 
-        if not os.path.exists(self.db_path):
+        if not os.path.exists(self.db_path) and not (
+            os.path.exists(self.db_path + '.bak') or
+            any(Path(self.data_folder).glob('library.json.pre-*.bak')) or
+            any((Path(self.data_folder) / 'backups').glob('*.zip'))
+        ):
             self._save_data({"books": [], "custom_lists": []})
 
     def _load_data(self):
-        # Never interpret damaged data as an empty library.
+        # Cache validated snapshots, not mutable records returned to callers.
+        stat = os.stat(self.db_path)
+        signature = (stat.st_mtime_ns, stat.st_size, stat.st_ino, stat.st_ctime_ns)
+        if self._cache is not None and signature == self._cache_signature:
+            return copy.deepcopy(self._cache)
         with open(self.db_path, 'r', encoding='utf-8-sig') as f:
             data = json.load(f)
+        data = self.validate_data(data)
+        self._cache, self._cache_signature = data, signature
+        return copy.deepcopy(data)
+
+    @staticmethod
+    def validate_data(data):
         if not isinstance(data, dict) or not isinstance(data.get('books'), list) or not isinstance(data.get('custom_lists', []), list):
             raise ValueError('Invalid library.json. Restore a valid backup before continuing.')
         if any(not isinstance(book, dict) for book in data['books']):
@@ -123,7 +148,18 @@ class JSONManager:
         for batch in data.get('deleted_batches', []):
             if not isinstance(batch, list) or any(not isinstance(item, dict) or not isinstance(item.get('book'), dict) or type(item.get('index')) is not int for item in batch):
                 raise ValueError('Invalid deleted book history.')
-        for book in data['books']:
+        ids = [book.get('id') for book in data['books']]
+        if any(not isinstance(i, str) or not i for i in ids) or len(ids) != len(set(ids)):
+            raise ValueError('Invalid or duplicate book ID.')
+        if any(not isinstance(name, str) for name in data.get('custom_lists', [])):
+            raise ValueError('Invalid collection name.')
+        deleted = [item['book'] for batch in data.get('deleted_batches', []) for item in batch]
+        all_ids = ids + [book.get('id') for book in deleted]
+        if any(not isinstance(i, str) or not i for i in all_ids) or len(all_ids) != len(set(all_ids)):
+            raise ValueError('Invalid or duplicate book ID in recovery history.')
+        for book in data['books'] + deleted:
+            if not isinstance(book.get('lists', []), list) or any(not isinstance(name, str) for name in book.get('lists', [])):
+                raise ValueError('Invalid book collections.')
             reading_of(book)
             ownership_of(book)
             loan_of(book)
@@ -135,8 +171,8 @@ class JSONManager:
         data.setdefault('deleted_batches', [])
         return data
 
-    def _save_data(self, data):
-        data = dict(data, schema_version=SCHEMA_VERSION)
+    def _save_data(self, data, *, restoring=False):
+        data = self.validate_data(dict(data, schema_version=SCHEMA_VERSION))
         # Atomic replace and previous-version backup in the same directory.
         os.makedirs(self.data_folder, exist_ok=True)
         fd, temp = tempfile.mkstemp(dir=self.data_folder, suffix='.tmp')
@@ -145,7 +181,7 @@ class JSONManager:
                 json.dump(data, f, indent=4, ensure_ascii=False)
                 f.flush()
                 os.fsync(f.fileno())
-            if os.path.exists(self.db_path):
+            if os.path.exists(self.db_path) and not restoring:
                 previous = self._load_data()
                 if previous.get('schema_version', 1) < SCHEMA_VERSION:
                     migration_backup = self.db_path + {1: '.pre-3.2.bak', 2: '.pre-3.3.bak', 3: '.pre-3.4.bak'}[previous.get('schema_version', 1)]
@@ -153,9 +189,15 @@ class JSONManager:
                         shutil.copy2(self.db_path, migration_backup)
                 shutil.copy2(self.db_path, self.db_path + '.bak')
             os.replace(temp, self.db_path)
+            self._cache = None
+            self._cache_signature = None
         finally:
             if os.path.exists(temp):
                 os.remove(temp)
+
+    def replace_from_backup(self, data):
+        """Called only after verified restore and a recovery snapshot."""
+        self._save_data(data, restoring=True)
 
     def get_books_for_display(self):
         """Return books with local cover paths resolved for display."""

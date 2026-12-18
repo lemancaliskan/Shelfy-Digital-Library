@@ -38,7 +38,6 @@ class ReadingUI(TestCase):
             from PySide6.QtWidgets import QApplication
             from shelfy_app import App
             from book_details import BookDetails
-            from reading_ui import CardPreferences
             app = QApplication.instance() or QApplication([])
             with TemporaryDirectory() as folder:
                 settings = QSettings(str(Path(folder) / 'settings.ini'), QSettings.Format.IniFormat)
@@ -52,10 +51,17 @@ class ReadingUI(TestCase):
                         details.reading_editor.page.setValue(60)
                         details.save()
                         self.assertEqual(window.db.get_all_books()[0]['reading_status'], 'in_progress')
-                        prefs = CardPreferences(window)
+                        window.open_settings()
+                        prefs = window.settings_page
                         prefs.mode.setCurrentIndex(prefs.mode.findData('detailed'))
                         prefs.size.setCurrentIndex(prefs.size.findData('large'))
-                        prefs.save()
+                        prefs.auto.setChecked(False)
+                        prefs.animations.setChecked(False)
+                        prefs.apply()
+                        self.assertIs(window.content_pages.currentWidget(), prefs)
+                        window.select_scope('all')
+                        self.assertFalse(window.cards[0].animations)
+                        self.assertFalse(window.settings.value("automatic_backup", type=bool))
                         self.assertEqual(window.card_mode, 'detailed')
                         self.assertEqual(window.cards[0].progress_bar.value(), 50)
                         self.assertFalse(window.cards[0].progress_bar.isHidden())
@@ -92,6 +98,68 @@ class ReadingUI(TestCase):
                         details.reading_editor.restart.click()
                         details.save()
                         self.assertEqual(len(window.db.get_all_books()[0]['reading']['sessions']), 2)
+                    finally:
+                        window.close()
+                        app.processEvents()
+
+    def test_settings_page_navigation_and_pending_preferences(self):
+        with mock.patch.dict(os.environ, {'QT_QPA_PLATFORM': 'offscreen'}):
+            from PySide6.QtCore import QSettings
+            from PySide6.QtWidgets import QApplication, QDialog
+            from shelfy_app import App
+            app = QApplication.instance() or QApplication([])
+            with TemporaryDirectory() as folder:
+                settings = QSettings(str(Path(folder) / 'settings.ini'), QSettings.Format.IniFormat)
+                settings.setValue('language', 'TR')
+                settings.setValue('theme', 'Light')
+                settings.setValue('automatic_backup', False)
+                with mock.patch('data_manager.get_base_path', return_value=folder), mock.patch('shelfy_app.QSettings', return_value=settings):
+                    window = App()
+                    try:
+                        sidebar_layout = window.settings_btn.parentWidget().layout()
+                        self.assertEqual(sidebar_layout.indexOf(window.settings_btn), sidebar_layout.indexOf(window.insights_btn) + 1)
+                        self.assertLess(sidebar_layout.indexOf(window.settings_btn), sidebar_layout.indexOf(window.list_scroll))
+                        preferences_index = next(i for i in range(sidebar_layout.count())
+                                                 if sidebar_layout.itemAt(i).layout() is not None
+                                                 and sidebar_layout.itemAt(i).layout().indexOf(window.theme_btn) >= 0)
+                        self.assertLess(sidebar_layout.indexOf(window.settings_btn), preferences_index)
+                        self.assertFalse(window.settings_btn.icon().isNull())
+                        window.open_settings()
+                        page = window.settings_page
+                        self.assertIs(window.content_pages.currentWidget(), page)
+                        self.assertFalse(page.isWindow())
+                        self.assertNotIsInstance(page, QDialog)
+                        self.assertTrue(window.settings_btn.isChecked())
+                        self.assertFalse(window.insights_btn.isChecked())
+                        self.assertFalse(any(nav.isChecked() for nav in window.nav.values()))
+                        page.tabs.setCurrentIndex(1)
+                        page.auto.setChecked(True)
+                        window.toggle_language()
+                        window.toggle_theme()
+                        self.assertEqual(page.tabs.currentIndex(), 1)
+                        self.assertEqual(page.tabs.tabText(1), 'Data & privacy')
+                        self.assertEqual(page.language.currentData(), 'EN')
+                        self.assertEqual(page.theme.currentData(), 'Dark')
+                        self.assertTrue(page.auto.isChecked())
+                        self.assertFalse(settings.value('automatic_backup', type=bool))
+                        window.open_insights()
+                        self.assertTrue(window.insights_btn.isChecked())
+                        self.assertFalse(window.settings_btn.isChecked())
+                        window.open_settings()
+                        self.assertIs(window.content_pages.currentWidget(), page)
+                        self.assertTrue(page.auto.isChecked())
+                        page.reset_button.click()
+                        self.assertFalse(page.auto.isChecked())
+                        page.size.setCurrentIndex(page.size.findData('large'))
+                        page.apply_button.click()
+                        self.assertEqual(window.card_size, 'large')
+                        self.assertIs(window.content_pages.currentWidget(), page)
+                        self.assertTrue(window.settings_btn.isChecked())
+                        window.select_scope('all')
+                        self.assertIs(window.content_pages.currentWidget(), window.library_page)
+                        self.assertTrue(window.nav[('all', '')].isChecked())
+                        self.assertFalse(window.settings_btn.isChecked())
+                        self.assertFalse(window.insights_btn.isChecked())
                     finally:
                         window.close()
                         app.processEvents()
