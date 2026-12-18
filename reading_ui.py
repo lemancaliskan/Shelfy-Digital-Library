@@ -5,7 +5,7 @@ from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout,
     QSpinBox, QProgressBar, QListWidget, QScrollArea, QAbstractSpinBox, QGridLayout)
 from modern_ui import tx, label, button, combo, set_combo, divider, themed_scroll
-from reading_features import FORMATS, MAX_PAGES, reading_of, current_session, insights, all_time_insights
+from reading_features import FORMATS, MAX_PAGES, reading_of, current_session, progress_of, insights, all_time_insights
 from theme import PALETTES
 from date_input import DateInput
 
@@ -48,7 +48,12 @@ class ReadingEditor(QWidget):
         self.format = combo([(format_caption(x), x) for x in FORMATS])
         set_combo(self.format, reading['format'])
         self.total = self.page_spin(reading['total_pages'], tx('Bilinmiyor', 'Unknown'))
-        self.page = self.page_spin(session.get('page', 0), '0')
+        self._draft_page = session.get('page', 0)
+        self._initial_page = self._draft_page
+        self._previous_status = status.currentData()
+        self._explicit_restart = False
+        self._before_unread = None
+        self.page = self.page_spin(progress_of(book)[0], '0')
         theme = parent.app.theme
         self.started = DateInput(session.get('started_on', ''), theme)
         self.finished = DateInput(session.get('finished_on', ''), theme)
@@ -84,8 +89,9 @@ class ReadingEditor(QWidget):
         self.history.setMinimumHeight(90)
         layout.addWidget(self.history, 1)
         self.refresh_history()
+        self._initial_fields = self.field_values()
         self.total.valueChanged.connect(self.refresh_progress)
-        self.page.valueChanged.connect(self.refresh_progress)
+        self.page.valueChanged.connect(self.page_changed)
         self.status.currentIndexChanged.connect(self.status_changed)
         self.refresh_progress()
 
@@ -99,35 +105,82 @@ class ReadingEditor(QWidget):
         widget.setKeyboardTracking(False)
         return widget
 
+    def field_values(self):
+        return {'format': self.format.currentData(), 'total_pages': self.total.value(),
+                'started_on': self.started.date_text(), 'finished_on': self.finished.date_text()}
+
     def payload(self):
-        return {'format': self.format.currentData(), 'total_pages': self.total.value(), 'page': self.page.value(),
-                'started_on': self.started.date_text(), 'finished_on': self.finished.date_text(), 'reread': self.reread}
+        fields = self.field_values()
+        changes = {k: v for k, v in fields.items() if v != self._initial_fields[k]}
+        if self.reread:
+            changes.update(fields, reread=True, page=self._draft_page)
+        elif self._draft_page != self._initial_page:
+            changes['page'] = self._draft_page
+        return changes
+
+    def set_display_page(self, value):
+        blocked = self.page.blockSignals(True)
+        self.page.setValue(value)
+        self.page.blockSignals(blocked)
+
+    def page_changed(self, *_):
+        if self.status.currentData() != 'read' or not self.total.value():
+            self._draft_page = self.page.value()
+        self.refresh_progress()
 
     def status_changed(self, *_):
-        if self.status.currentData() != 'read' and self.book.get('reading_status') == 'read' and not self.reread:
+        status = self.status.currentData()
+        original = self.book.get('reading_status', 'unread')
+        if status != 'read' and original == 'read' and not self.reread:
             self.reread = True
             self.restart.setEnabled(False)
-            self.page.setValue(0)
-            self.started.set_date(date.today().isoformat() if self.status.currentData() == 'in_progress' else '')
+            self._draft_page = 0
+            self.started.set_date(date.today().isoformat() if status == 'in_progress' else '')
             self.refresh_history()
-        if self.status.currentData() != 'read':
+        elif status == 'read' and original == 'read' and self.reread and not self._explicit_restart:
+            # Merely cycling the status selector must not create another session.
+            self.reread = False
+            self.restart.setEnabled(True)
+            self._draft_page = self._initial_page
+            self.started.set_date(self._initial_fields['started_on'])
+            self.finished.set_date(self._initial_fields['finished_on'])
+            self.refresh_history()
+        if status != 'read':
             self.finished.clear()
+        if status == 'unread' and self._previous_status != 'unread':
+            self._before_unread = (self._draft_page, self.started.date_text())
+            self._draft_page = 0
+            self.started.clear()
+        elif self._previous_status == 'unread' and self._before_unread is not None:
+            if not self._draft_page and not self.started.date_text() and status != 'read':
+                self._draft_page, started = self._before_unread
+                self.started.set_date(started)
+            self._before_unread = None
+        self._previous_status = status
+        self.refresh_progress()
 
     def start_again(self):
+        self._explicit_restart = True
         self.reread = True
         self.restart.setEnabled(False)
-        self.page.setValue(0)
+        self._draft_page = 0
         self.started.set_date(date.today().isoformat())
         self.finished.clear()
         set_combo(self.status, 'in_progress')
+        self.refresh_progress()
         self.refresh_history()
 
     def refresh_progress(self, *_):
-        page, total = self.page.value(), self.total.value()
-        percent = round(page * 100 / total) if total else 0
-        self.progress.setVisible(bool(total))
+        total = self.total.value()
+        completed = self.status.currentData() == 'read'
+        page = total if completed and total else self._draft_page
+        self.set_display_page(page)
+        self.page.setReadOnly(bool(completed and total))
+        percent = 100 if completed else round(page * 100 / total) if total else 0
+        self.progress.setVisible(bool(total or completed))
         self.progress.setValue(min(100, percent))
-        self.progress_label.setText((f'{page:,} / {total:,} · {min(100, percent)}%' if total else f'{page:,} {tx("sayfa", "pages")}'))
+        self.progress_label.setText((f'{page:,} / {total:,} · {min(100, percent)}%' if total else
+            f'{percent}%' if completed else f'{page:,} {tx("sayfa", "pages")}'))
         if total and page > total:
             self.progress_label.setText(tx('Mevcut sayfa toplamı aşıyor.', 'Current page exceeds total.'))
 
@@ -274,6 +327,14 @@ class ReadingInsights(QWidget):
             col.addStretch(1)
             rankings.addLayout(col, 1)
         layout.addLayout(rankings)
+        layout.addWidget(divider())
+        layout.addWidget(self.localized_label('Okuma özeti','Reading recap','section'))
+        self.recap_caption=label('','muted',True); layout.addWidget(self.recap_caption)
+        self.distributions={}
+        row=QHBoxLayout()
+        for field,tr,en in [('language','Dil dağılımı','Languages'),('format','Format dağılımı','Formats')]:
+            col=QVBoxLayout(); col.addWidget(self.localized_label(tr,en,'section')); value=label('','',True); self.distributions[field]=value; col.addWidget(value); col.addStretch(); row.addLayout(col,1)
+        layout.addLayout(row)
         layout.addWidget(self.localized_label('Yalnızca tarihli tamamlamalar ve kaydedilen net sayfa değişimleri sayılır. Yeniden okumalar ayrı kayıttır. Silinen kitaplar geri yüklenene kadar dahil edilmez.',
                                   'Only dated completions and logged net page changes count. Rereads count separately. Deleted books are excluded until restored.', 'muted', True))
         layout.addStretch(1)
@@ -335,5 +396,10 @@ class ReadingInsights(QWidget):
         self.goal_bar.setVisible(bool(target))
         self.goal_bar.setValue(min(100, round(stats['completed']*100/target)) if target else 0)
         self.goal_caption.setText(f"{stats['completed']} / {target}" if target else tx('İsteğe bağlı hedef belirle.', 'Set an optional goal.'))
+        from library_tools import recap
+        summary=recap(books,self.year.value(),self.month.currentData())
+        self.recap_caption.setText(tx(f'{summary["completed"]} tarihli tamamlanan okuma · {summary["rereads"]} yeniden okuma',f'{summary["completed"]} dated completions · {summary["rereads"]} rereads'))
+        for field,widget in self.distributions.items():
+            widget.setText('\n'.join(f'{format_caption(name) if field=="format" else name} · {count}' for name,count in summary[field][:8]) or tx('Henüz veri yok.','No data yet.'))
         for widget, values in ((self.categories, stats['categories']), (self.authors, stats['authors'])):
             widget.setText('\n'.join(f'{name} · {count}' for name, count in values) or tx('Henüz veri yok.', 'No data yet.'))

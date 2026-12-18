@@ -42,9 +42,10 @@ class SettingsPage(QWidget):
         self.size = self.localized_combo([('Küçük', 'Small', 'small'), ('Orta', 'Medium', 'medium'), ('Büyük', 'Large', 'large')])
         self.mode = self.localized_combo([('Minimal', 'Minimal', 'minimal'), ('Standart', 'Standard', 'standard'), ('Detaylı', 'Detailed', 'detailed')])
         self.sort = combo([(text(k), k) for k in SORT_KEYS])
+        self.start_page = self.localized_combo([('Kütüphanem','My library','library'),('Okuma alanım','My reading space','home')])
         for tr, en, widget in [('Tema', 'Theme', self.theme), ('Dil', 'Language', self.language),
                                ('Kart boyutu', 'Card size', self.size), ('Kart görünümü', 'Card appearance', self.mode),
-                               ('Varsayılan sıralama', 'Default sorting', self.sort)]:
+                               ('Varsayılan sıralama', 'Default sorting', self.sort), ('Başlangıç ekranı','Startup page',self.start_page)]:
             field = self.localized_label(tr, en)
             field.setBuddy(widget)
             widget.setAccessibleName(tx(tr, en))
@@ -62,9 +63,11 @@ class SettingsPage(QWidget):
         layout.addWidget(divider())
         layout.addWidget(self.localized_label('Kütüphane deneyimi', 'Library experience', 'section'))
         self.animations = self.localized_check('Kart animasyonlarını kullan', 'Enable card animations')
-        self.remember = self.localized_check('Son kapak / tablo görünümünü hatırla', 'Remember last cover / table view')
+        self.remember = self.localized_check('Son kütüphane görünümünü hatırla', 'Remember last library view')
         layout.addWidget(self.animations)
         layout.addWidget(self.remember)
+        self.recent = self.localized_check('Son görüntülenen kitapları hatırla', 'Remember recently viewed books')
+        layout.addWidget(self.recent)
         layout.addStretch(1)
 
         layout = self.add_tab('Veri ve gizlilik', 'Data & privacy')
@@ -78,6 +81,7 @@ class SettingsPage(QWidget):
                                   ('Veri klasörünü aç', 'Open data folder', self.open_folder)]:
             layout.addWidget(self.localized_button(tr, en, callback))
         layout.addWidget(divider())
+        layout.addWidget(self.localized_button('Kütüphane kontrolü', 'Library review', self.library_review))
         layout.addWidget(self.localized_button('Silinen kitaplar', 'Deleted books', self.deleted_books))
         layout.addWidget(self.localized_button('Kullanılmayan kapakları ayır', 'Quarantine unused covers', self.cleanup_covers))
         layout.addWidget(self.localized_label('CSV aktarımı', 'CSV transfer', 'section'))
@@ -97,7 +101,7 @@ class SettingsPage(QWidget):
         shortcuts = QFormLayout()
         shortcuts.setSpacing(8)
         for key, tr, en in [('Ctrl+N', 'Kitap ekle', 'Add book'), ('Ctrl+F', 'Ara', 'Search'),
-                            ('Ctrl+L', 'Koleksiyon oluştur', 'Create collection'), ('Esc', 'Filtreleri temizle', 'Clear filters')]:
+                            ('Ctrl+K','Hızlı arama','Quick search'), ('Ctrl+L', 'Koleksiyon oluştur', 'Create collection'), ('Esc', 'Filtreleri temizle', 'Clear filters')]:
             shortcuts.addRow(label(key, 'muted'), self.localized_label(tr, en))
         layout.addLayout(shortcuts)
         layout.addStretch(1)
@@ -193,10 +197,11 @@ class SettingsPage(QWidget):
         """Restore saved preferences, without navigating away from Settings."""
         for widget, value in ((self.theme, self.app.theme_preference), (self.language, get_language()),
                               (self.size, self.app.card_size), (self.mode, self.app.card_mode),
-                              (self.sort, self.app.default_sort)):
+                              (self.sort, self.app.default_sort), (self.start_page,self.app.start_page)):
             set_combo(widget, value)
         self.animations.setChecked(self.app.animations)
         self.remember.setChecked(self.app.remember_view)
+        self.recent.setChecked(self.app.remember_recent)
         self.auto.setChecked(setting_bool(self.app.settings, 'automatic_backup'))
         self.update_card_preview()
 
@@ -274,6 +279,10 @@ class SettingsPage(QWidget):
         finally:
             QApplication.restoreOverrideCursor()
         localized_notice(self, tx('Geri yükleme', 'Restore'), message)
+
+    def library_review(self):
+        from library_health_ui import LibraryHealthDialog
+        LibraryHealthDialog(self.app).exec()
 
     def deleted_books(self):
         from refined_ui import DeletedBooksDialog

@@ -3,13 +3,14 @@ from pathlib import Path
 import tempfile
 import uuid
 from data_manager import download_cover_file
-from PySide6.QtCore import QSize, QTemporaryDir
+from PySide6.QtCore import QSize, QTemporaryDir, Qt
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QGridLayout, QFormLayout,
-    QApplication, QLabel, QLineEdit, QComboBox, QFileDialog, QScrollArea, QWidget, QFrame, QSizePolicy, QSpinBox)
+    QApplication, QLabel, QLineEdit, QComboBox, QFileDialog, QScrollArea, QWidget, QFrame, QSizePolicy, QSpinBox, QInputDialog)
 from modern_ui import tx, text, label, button, combo, set_combo, themed_scroll, divider, dialog_footer, localized_notice
 from book_card import cover_pixmap
-from library_features import valid_isbn, duplicates, tags_of, rating_of
-from reading_features import FORMATS, MAX_PAGES, reading_of, current_session
+from library_features import valid_isbn, duplicates, tags_of, rating_of, isbn_key, canonical
+from library_health import next_series_number, metadata_values
+from reading_features import FORMATS, MAX_PAGES, reading_of, current_session, resets_progress
 from reading_ui import format_caption
 from rating_stars import StarRating
 from date_input import DateInput
@@ -20,10 +21,16 @@ from modern_ui import confirm_delete
 
 
 class BookDialog(QDialog):
-    def __init__(self, parent, book=None, *, initial_series=''):
+    def __init__(self, parent, book=None, *, initial_series='', template=None):
         super().__init__(parent)
         self.parent_app = parent
-        self.book = book or {}
+        # A template is a new draft, never a second copy of personal reading history.
+        self.book = book or ({k: template[k] for k in ('author', 'publisher', 'language', 'category', 'subcategory', 'series', 'tags', 'translator', 'edition') if k in template} if template else {})
+        self.is_template = template is not None and book is None
+        catalog = parent.db.get_all_books()
+        if self.is_template and template.get('reading'):
+            self.book['reading'] = {'format': reading_of(template)['format']}
+
         self.add_another = False
         self.cover_temp = None
         self.downloading = False
@@ -57,6 +64,9 @@ class BookDialog(QDialog):
             if options is not None:
                 inp = combo([(x, x) for x in options], True)
                 inp.setCurrentText(str(v or ''))
+                if inp.completer():
+                    inp.completer().setCaseSensitivity(Qt.CaseInsensitive)
+                    inp.completer().setFilterMode(Qt.MatchContains)
                 inp.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
             else:
                 inp = QLineEdit(str(v or ''))
@@ -74,7 +84,8 @@ class BookDialog(QDialog):
         info_l.addWidget(label(tx('Kitap bilgileri', 'Book information'), 'section'))
         field('title', tx('Kitap adı *', 'Book title *'), 0, 0)
         field('author', tx('Yazar *', 'Author *'), 0, 1, parent.values('author'))
-        field('isbn', 'ISBN', 1, 0)
+        isbn = field('isbn', 'ISBN', 1, 0)
+        isbn.editingFinished.connect(lambda: isbn.setText(isbn_key(isbn.text())))
         field('publisher', tx('Yayınevi', 'Publisher'), 1, 1, parent.values('publisher'))
         field('year', tx('Basım yılı', 'Publication year'), 2, 0)
         field('language', tx('Dil', 'Language'), 2, 1, parent.values('language'))
@@ -86,6 +97,8 @@ class BookDialog(QDialog):
             1,
             parent.values('subcategory', self.book.get('category'))
         )
+        field('translator', tx('Çevirmen', 'Translator'), 4, 0, parent.values('translator'))
+        field('edition', tx('Baskı numarası', 'Edition'), 4, 1)
         def category_changed(value):
             old = sub.currentText()
             sub.blockSignals(True)
@@ -142,12 +155,39 @@ class BookDialog(QDialog):
         extra.setContentsMargins(0, 0, 0, 0)
         self.series = combo([('', '')] + [(x, x) for x in parent.values('series')], True)
         self.series.setCurrentText(str(self.book.get('series') or (initial_series if book is None else '') or ''))
+        if self.series.completer():
+            self.series.completer().setCaseSensitivity(Qt.CaseInsensitive)
+            self.series.completer().setFilterMode(Qt.MatchContains)
         self.series_number = QSpinBox()
         self.series_number.setRange(0, 10000)
         self.series_number.setSpecialValueText(tx('Belirtilmedi', 'Not specified'))
         self.series_number.setValue(int(self.book.get('series_number') or 0))
         self.tags = QLineEdit(', '.join(tags_of(self.book)))
         self.tags.setPlaceholderText(tx('Virgülle ayır', 'Separate with commas'))
+        tag_row = QWidget(self.optional_panel)
+        tag_layout = QHBoxLayout(tag_row)
+        tag_layout.setContentsMargins(0, 0, 0, 0)
+        tag_layout.addWidget(self.tags, 1)
+        known_tags = [v for v, _ in metadata_values(catalog, 'tag')]
+        def pick_tag():
+            if not known_tags:
+                return
+            tag, ok = QInputDialog.getItem(self, tx('Etiket seç', 'Choose tag'), tx('Mevcut etiketler', 'Existing tags'), known_tags, 0, False)
+            if ok and canonical(tag) not in {canonical(t) for t in self.tags.text().split(',')}:
+                self.tags.setText(', '.join([t.strip() for t in self.tags.text().split(',') if t.strip()] + [tag]))
+        tag_pick = button(tx('Seç', 'Choose'), pick_tag)
+        tag_pick.setEnabled(bool(known_tags))
+        tag_pick.setAutoDefault(False)
+        tag_layout.addWidget(tag_pick)
+        # Suggest a number only on a new draft, never overwrite a manual number.
+        self.suggested_number = 0
+        def suggest_number(*_):
+            if book is None and self.series_number.value() in (0, self.suggested_number):
+                self.suggested_number = next_series_number(catalog, self.series.currentText())
+                self.series_number.setValue(self.suggested_number)
+        self.series.currentTextChanged.connect(suggest_number)
+        suggest_number()
+
         self.format = combo([(format_caption(x), x) for x in FORMATS])
         reading = reading_of(self.book)
         set_combo(self.format, reading['format'])
@@ -157,7 +197,7 @@ class BookDialog(QDialog):
         self.pages.setValue(reading['total_pages'])
         self.rating = StarRating(rating_of(self.book), parent.theme, self.optional_panel)
         for title, widget in [(tx('Seri', 'Series'), self.series), (tx('Seri sırası', 'Series number'), self.series_number),
-                              (tx('Etiketler', 'Tags'), self.tags), (tx('Format', 'Format'), self.format),
+                              (tx('Etiketler', 'Tags'), tag_row), (tx('Format', 'Format'), self.format),
                               (tx('Toplam sayfa', 'Total pages'), self.pages), (tx('Puanım', 'My rating'), self.rating)]:
             extra.addRow(title, widget)
         optional_l.addWidget(self.optional_panel)
@@ -201,7 +241,7 @@ class BookDialog(QDialog):
         self.update_preview()
         root.addWidget(divider())
         footer = dialog_footer(text('cancel'), self.reject, text('save'), self.save)
-        if not book:
+        if not book and not self.is_template:
             footer.insertWidget(0, button(tx('Kaydet ve yeni ekle', 'Save and add another'), self.save_another))
         root.addLayout(footer)
         self.fields['title'].setFocus()
@@ -293,6 +333,7 @@ class BookDialog(QDialog):
             )
             return
         d['year'] = int(d['year']) if d['year'] else None
+        d['isbn'] = isbn_key(d['isbn'])
         d.update(
             ownership=self.stock.currentData(),
             owned=self.stock.currentData() == 'owned',
@@ -303,8 +344,13 @@ class BookDialog(QDialog):
                  tags=self.tags.text().split(','), rating=self.rating.value())
         if d['ownership'] in LOAN_STATES:
             d['loan'] = {'person': self.loan_person.text().strip(), 'date': self.loan_date.date_text(), 'due_date': self.loan_due.date_text()}
+        if self.book.get('id') and resets_progress(self.book, d['reading_status']) and not confirm_delete(self,
+                tx('İlerlemeyi sıfırla', 'Reset progress'),
+                tx('Mevcut ilerleme sıfırlanacak. Önceki okuma kayıtları korunacak.', 'Current progress will reset. Previous reading records will be preserved.'),
+                tx('Sıfırla', 'Reset')):
+            return
         reading = reading_of(self.book)
-        if reading['format'] != self.format.currentData() or reading['total_pages'] != self.pages.value():
+        if self.is_template or reading['format'] != self.format.currentData() or reading['total_pages'] != self.pages.value():
             d['reading_update'] = {'format': self.format.currentData(), 'total_pages': self.pages.value()}
         if d['cover'] != 'default' and not d['cover'].startswith(('https://', 'http://')) and not Path(d['cover']).is_file():
             localized_notice(self, text('warning'), tx('Kapak dosyası bulunamadı.', 'Cover file not found.'))

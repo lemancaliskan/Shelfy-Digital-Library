@@ -118,3 +118,74 @@ class ReadingTests(TestCase):
     def test_reversed_dates_rejected(self):
         with self.assertRaises(ValueError):
             apply_reading({'reading_status': 'read'}, {'reading_update': {'started_on': '2025-02-02', 'finished_on': '2025-01-01'}})
+
+    def test_legacy_read_display_is_complete_without_mutating_history(self):
+        from copy import deepcopy
+        from reading_features import all_time_insights, progress_issue
+        b = {'reading_status': 'read', 'reading': {'total_pages': 450, 'sessions': []}}
+        before = deepcopy(b)
+        self.assertEqual(progress_of(b), (450, 450, 100))
+        self.assertFalse(progress_issue(b))  # no historical session is not an error
+        self.assertEqual(apply_reading(b, {'reading_update': {}}), {})
+        self.assertEqual(b, before)
+        self.assertEqual(all_time_insights([b]), {'completed': 1, 'undated': 1, 'pages': 0})
+        self.assertEqual(insights([b], 2026)['completed'], 0)
+
+    def test_unknown_total_completed_display_without_inventing_pages(self):
+        from copy import deepcopy
+        from reading_features import all_time_insights, recorded_progress
+        for page in (0, 20):
+            b = {'reading_status': 'read', 'reading': {'total_pages': 0, 'sessions':
+                 [{'page': page, 'completed': True}] if page else []}}
+            before = deepcopy(b)
+            self.assertEqual(progress_of(b), (page, 0, 100))
+            self.assertEqual(recorded_progress(b), (page, 0))
+            self.assertEqual(all_time_insights([b])['pages'], 0)
+            self.assertEqual(b, before)
+            for status in ('unread', 'in_progress'):
+                self.assertEqual(progress_of(dict(b, reading_status=status)), (page, 0, None))
+
+    def test_mark_read_sets_counter_but_only_logged_pages_count(self):
+        b = {'reading_status': 'unread'}
+        b.update(apply_reading(b, {'reading_update': {'total_pages': 450, 'page': 120}}, today='2025-01-01'))
+        b.update(apply_reading(b, {'reading_status': 'read'}, today='2025-02-01'))
+        self.assertEqual(progress_of(b), (450, 450, 100))
+        self.assertEqual(reading_of(b)['sessions'][-1]['page'], 450)
+        self.assertEqual(insights([b], 2025, 2)['pages'], 0)
+        self.assertEqual(insights([b], 2025)['pages'], 120)
+        self.assertEqual(insights([b], 2025, 2)['completed'], 1)
+        b.update(apply_reading(b, {'reading_update': {'total_pages': 500}}, today='2025-03-01'))
+        self.assertEqual(progress_of(b), (500, 500, 100))
+        self.assertEqual(insights([b], 2025)['pages'], 120)
+
+    def test_reconcile_preserves_dated_and_undated_history(self):
+        from copy import deepcopy
+        from reading_features import all_time_insights, progress_issue
+        b = {'reading_status': 'read', 'reading': {'total_pages': 479, 'sessions': [
+            {'page': 30, 'total_pages': 479, 'completed': True, 'started_on': '2025-01-01',
+             'finished_on': '2025-01-02', 'page_log': [{'date': '2025-01-01', 'delta': 30}]}]}}
+        for finish in ('2025-01-02', ''):
+            b['reading']['sessions'][0].update(page=30, finished_on=finish)
+            before = deepcopy(b)
+            self.assertTrue(progress_issue(b))
+            b.update(apply_reading(b, {'reading_update': {'reconcile': True}}, today='2025-02-01'))
+            self.assertFalse(progress_issue(b))
+            self.assertEqual(insights([b], 2025), insights([before], 2025))
+            self.assertEqual(all_time_insights([b]), all_time_insights([before]))
+            before['reading']['sessions'][0]['page'] = 479
+            self.assertEqual(b, before)
+
+    def test_explicit_reset_keeps_prior_page_log_and_completion_history(self):
+        b = {'reading_status': 'unread'}
+        b.update(apply_reading(b, {'reading_update': {'total_pages': 450, 'page': 60}}, today='2025-01-01'))
+        b.update(apply_reading(b, {'reading_status': 'unread'}, today='2025-02-01'))
+        self.assertEqual(progress_of(b), (0, 450, 0))
+        self.assertEqual(b['reading_status'], 'unread')
+        self.assertEqual(insights([b], 2025)['pages'], 60)
+        self.assertEqual(insights([b], 2025, 2)['pages'], 0)
+        b.update(apply_reading(b, {'reading_status': 'in_progress'}, today='2025-03-01'))
+        b.update(apply_reading(b, {'reading_update': {'page': 450}}, today='2025-03-02'))
+        b.update(apply_reading(b, {'reading_status': 'in_progress'}, today='2025-04-01'))
+        self.assertEqual(progress_of(b), (0, 450, 0))
+        self.assertEqual(insights([b], 2025)['completed'], 1)
+        self.assertEqual(insights([b], 2025)['pages'], 510)

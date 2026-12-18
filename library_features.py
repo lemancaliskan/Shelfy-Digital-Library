@@ -2,7 +2,7 @@
 import re
 import unicodedata
 
-APP_VERSION = '3.6.2'
+APP_VERSION = '3.6.3'
 SCHEMA_VERSION = 5
 
 
@@ -24,6 +24,11 @@ def tags_of(book):
 
 def metadata_changes(details):
     result = {}
+    for field in ('translator', 'edition'):
+        if field in details:
+            if not isinstance(details[field], str):
+                raise ValueError('Invalid bibliographic field.')
+            result[field] = details[field].strip()
     if 'series' in details:
         if not isinstance(details['series'], str):
             raise ValueError('Invalid series name.')

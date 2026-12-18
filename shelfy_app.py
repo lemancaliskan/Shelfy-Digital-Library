@@ -1,16 +1,18 @@
 """Shelfy main window, navigation and library actions."""
 import sys
+import os
 import uuid
 from collections import Counter
 from pathlib import Path
 from PySide6.QtCore import Qt, QSettings, QSize, QTimer, QLockFile
 from PySide6.QtGui import QIcon, QShortcut, QKeySequence
-from PySide6.QtWidgets import QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLineEdit, QScrollArea, QLabel, QTableWidgetItem, QStackedWidget, QDialog, QCheckBox, QMenu, QToolTip, QFileDialog, QSpinBox, QInputDialog
+from PySide6.QtWidgets import QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLineEdit, QScrollArea, QLabel, QTableWidgetItem, QStackedWidget, QDialog, QCheckBox, QMenu, QToolTip, QFileDialog, QSpinBox, QInputDialog, QStatusBar
 from data_manager import JSONManager, filter_books, is_favorite, normalize, get_base_path
 from theme import ROOT, stylesheet, apply_palette
 from modern_ui import tx, text, label, button, combo, set_combo, ui_icon, with_icon, themed_scroll, divider, dialog_footer, confirm_delete, localized_notice, exec_action_menu
-from book_card import BookCard, cover_pixmap, GRID_GAP
+from book_card import BookCard, cover_pixmap, GRID_GAP, card_rows
 from reading_ui import ReadingInsights, CARD_SIZES, CARD_MODES
+from reading_features import progress_of, resets_progress
 from book_dialog import BookDialog
 from library_view import build_sidebar, build_main_area, loan_tabs
 from translations import set_language, get_language
@@ -28,13 +30,25 @@ from refinement_widgets import CardDrag
 from local_jobs import LocalJobs
 from organization import series_groups, series_number
 from organization_ui import OrganizationPage, ExistingBooksDialog, series_summary
+from library_navigation_ui import ReadingHome, SearchDialog, QueueDialog
+from library_tools import queue_books
 PAGE_SIZE = 48
+SHELF_PAGE_SIZE = 24
 
 
 class App(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.settings = QSettings('Shelfy', 'DigitalLibrary')
+        # Optional isolated preview, used only when explicitly requested.
+        # The normal Windows preferences and startup flow stay unchanged.
+        if os.environ.get('SHELFY_PREVIEW') == '1':
+            profile = Path(get_base_path()) / 'data' / 'preview-settings.ini'
+            profile.parent.mkdir(parents=True, exist_ok=True)
+            self.settings = QSettings(str(profile), QSettings.IniFormat)
+            if not self.settings.contains('automatic_backup'):
+                self.settings.setValue('automatic_backup', False)
+        else:
+            self.settings = QSettings('Shelfy', 'DigitalLibrary')
         self.theme_preference = self.settings.value('theme', 'Light')
         if self.theme_preference not in ('Light', 'Dark', 'System'):
             self.theme_preference = 'Light'
@@ -47,7 +61,11 @@ class App(QMainWindow):
         lang = self.settings.value('language', 'TR')
         set_language(lang if lang in ('TR', 'EN') else 'TR')
         self.view = self.settings.value('view', 'grid') if self.remember_view else 'grid'
-        self.view = self.view if self.view in ('grid', 'table') else 'grid'
+        self.view = self.view if self.view in ('grid', 'table', 'shelf') else 'grid'
+        self.start_page = self.settings.value('start_page','library')
+        self.remember_recent = setting_bool(self.settings,'remember_recent',False)
+        raw_recent = self.settings.value('recent_ids',[])
+        self.recent_ids = [x for x in raw_recent if isinstance(x,str)][:20] if isinstance(raw_recent,list) and self.remember_recent else []
         self.card_size = self.settings.value('card_size', 'medium')
         self.card_size = self.card_size if self.card_size in CARD_SIZES else 'medium'
         self.card_mode = self.settings.value('card_mode', 'standard')
@@ -92,11 +110,17 @@ class App(QMainWindow):
         self._shell.setObjectName('canvas')
         self.setCentralWidget(self._shell)
         self._build_ui()
+        if self.start_page == 'home':
+            self.open_home()
         QApplication.instance().styleHints().colorSchemeChanged.connect(self.system_theme_changed)
-        for key, callback in [('Ctrl+N', self.add_book), ('Ctrl+F', self.focus_search), ('Ctrl+L', self.create_list), ('Escape', self.clear_current_filters)]:
+        for key, callback in [('Ctrl+N', self.add_book), ('Ctrl+F', self.focus_search), ('Ctrl+K', self.open_global_search), ('Ctrl+L', self.create_list), ('Escape', self.clear_current_filters)]:
             sc = QShortcut(QKeySequence(key), self)
             sc.setContext(Qt.ShortcutContext.WindowShortcut)
             sc.activated.connect(callback)
+
+    def statusBar(self):
+        """Local notifications belong to the content column, not the sidebar."""
+        return self._content_status
 
     def closeEvent(self, event):
         if self.jobs.busy:
@@ -112,6 +136,10 @@ class App(QMainWindow):
             self.backup_timer.stop()
         self.search_timer.stop()
         self.resize_timer.stop()
+        if hasattr(self,'shelf_view'):
+            self.shelf_view._resize.stop()
+        if hasattr(self,'table'):
+            self.table._fit_timer.stop()
         for shortcut in self.findChildren(QShortcut):
             shortcut.setEnabled(False)
         self.settings.setValue('geometry', self.saveGeometry())
@@ -136,7 +164,7 @@ class App(QMainWindow):
             def restore_scroll():
                 if not self._closing and self._shell.currentWidget() is root:
                     self.reflow()
-                    (self.scroll if self.view == 'grid' else self.table).verticalScrollBar().setValue(0)
+                    (self.scroll if self.view == 'grid' else self.shelf_view if self.view == 'shelf' else self.table).verticalScrollBar().setValue(0)
             QTimer.singleShot(0, restore_scroll)
         finally:
             self._building = False
@@ -165,7 +193,23 @@ class App(QMainWindow):
         self.series_page = OrganizationPage(self, 'series')
         self.content_pages.addWidget(self.collections_page)
         self.content_pages.addWidget(self.series_page)
-        layout.addWidget(self.content_pages, 1)
+        self.home_page = ReadingHome(self)
+        self.content_pages.addWidget(self.home_page)
+        # Keep the sidebar full height even after showing a status message.
+        content = QWidget(root)
+        content.setObjectName('canvas')
+        content_layout = QVBoxLayout(content)
+        content_layout.setContentsMargins(0, 0, 0, 0)
+        content_layout.setSpacing(0)
+        content_layout.addWidget(self.content_pages, 1)
+        self._content_status = QStatusBar(content)
+        self._content_status.setObjectName('contentStatus')
+        self._content_status.setSizeGripEnabled(False)
+        self._content_status.messageChanged.connect(
+            lambda message: self._content_status.setVisible(bool(message)))
+        content_layout.addWidget(self._content_status)
+        self._content_status.hide()
+        layout.addWidget(content, 1)
         self._shell.addWidget(root)
         self._shell.setCurrentWidget(root)
         self.cards = []
@@ -236,6 +280,40 @@ class App(QMainWindow):
             self.collections_page.refresh()
         elif self.content_pages.currentWidget() is self.series_page:
             self.series_page.refresh()
+
+    def open_home(self):
+        self.content_pages.setCurrentWidget(self.home_page)
+        self.update_navigation()
+        self.home_page.refresh()
+
+    def open_global_search(self):
+        dialog = SearchDialog(self)
+        if not dialog.exec() or not dialog.chosen:
+            return
+        kind, name, subtitle, value = dialog.chosen
+        if kind == 'book':
+            book = next((b for b in self.db.get_books_for_display() if b['id']==value),None)
+            if book: self.open_book(book)
+        elif kind == 'author':
+            self.select_metric('all')
+            self.filters['author'] = value
+            self.refresh()
+        else:
+            self.select_scope(kind,value)
+
+    def open_queue(self):
+        dialog = QueueDialog(self)
+        if dialog.exec() and self.operation(lambda:self.db.save_reading_queue([b['id'] for b in dialog.books])):
+            self.refresh(reuse_cards=True)
+
+    def toggle_queue(self,book):
+        ids = [b['id'] for b in queue_books(self.db.get_all_books())]
+        if book['id'] in ids: ids.remove(book['id'])
+        elif book.get('reading_status') != 'read': ids.append(book['id'])
+        else: return
+        if self.operation(lambda:self.db.save_reading_queue(ids)):
+            self.refresh(reuse_cards=True)
+            self.statusBar().showMessage(tx('Okuma kuyruğu güncellendi.','Reading queue updated.'),3000)
 
     def open_collections(self):
         self.content_pages.setCurrentWidget(self.collections_page)
@@ -387,6 +465,13 @@ class App(QMainWindow):
             def icon(widget, name, white=False):
                 widget.setIcon(ui_icon(name, self.theme, white))
             self.library_label.setText(tx('KÜTÜPHANE', 'LIBRARY'))
+            self.home_btn.setText(tx('Okuma alanım','My reading space'))
+            icon(self.home_btn,'home')
+            icon(self.shelf_btn,'shelf')
+            icon(self.global_search_btn,'search')
+            tip(self.global_search_btn,tx('Hızlı arama (Ctrl+K)','Quick search (Ctrl+K)'))
+            tip(self.shelf_btn,tx('Kitaplık görünümü','Shelf view'))
+            self.shelf_view.update_preferences()
             captions = {'all': tx('Tüm kitaplar', 'All books'), 'in_progress': text('in_progress'),
                       'unread': text('unread'), 'read': text('read'), 'favorites': tx('Favoriler', 'Favorites'),
                       'loans': tx('Ödünç durumu', 'Loan status'), 'wishlist': text('wishlist')}
@@ -495,6 +580,7 @@ class App(QMainWindow):
 
     def update_navigation(self):
         showing_library = self.content_pages.currentWidget() is self.library_page
+        self.home_btn.setChecked(self.content_pages.currentWidget() is self.home_page)
         self.insights_btn.setChecked(self.content_pages.currentWidget() is self.insights_page)
         self.settings_btn.setChecked(self.content_pages.currentWidget() is self.settings_page)
         self.collections_btn.setChecked(self.content_pages.currentWidget() is self.collections_page or (showing_library and self.scope[0] in ('list', 'smart')))
@@ -528,6 +614,13 @@ class App(QMainWindow):
         set_language(dialog.language.currentData())
         self.animations = dialog.animations.isChecked()
         self.remember_view = dialog.remember.isChecked()
+        self.start_page = dialog.start_page.currentData()
+        self.remember_recent = dialog.recent.isChecked()
+        self.settings.setValue('start_page',self.start_page)
+        self.settings.setValue('remember_recent',self.remember_recent)
+        if not self.remember_recent:
+            self.recent_ids = []
+            self.settings.remove('recent_ids')
         self.card_size = dialog.size.currentData()
         self.card_mode = dialog.mode.currentData()
         self.default_sort = dialog.sort.currentData()
@@ -599,6 +692,10 @@ class App(QMainWindow):
             finished(None, error)
 
     def set_view(self, view):
+        if view not in ('grid','table','shelf'):
+            return
+        if self.view != view:
+            self.page = 0
         self.view = view
         self.settings.setValue('view', view)
         self.render()
@@ -668,34 +765,43 @@ class App(QMainWindow):
             self.collections_page.refresh(books)
         elif self.content_pages.currentWidget() is self.series_page:
             self.series_page.refresh(books)
+        elif self.content_pages.currentWidget() is self.home_page:
+            self.home_page.refresh()
         self.results = filter_books(
             books, scope=self.scope, query=self.query,
             filters=self.filters, sort_by=self.sort, smart_rules=smart.get(name) if key == 'smart' else None,
         )
-        self.page = min(self.page, max(0, (len(self.results)-1) // PAGE_SIZE))
-        self.render(reuse_cards=reuse_cards)
+        self.render(reuse_cards=reuse_cards or self.content_pages.currentWidget() is not self.library_page)
 
     def favorite_action_text(self, book):
         return tx('Favoriden çıkar', 'Remove from favorites') if is_favorite(book) else tx('Favoriye ekle', 'Add to favorites')
 
     def render(self, reuse_cards=False):
+        self.shelf_btn.setChecked(self.view == 'shelf')
         self.grid_btn.setChecked(self.view == 'grid')
         self.table_btn.setChecked(self.view == 'table')
-        n = len(self.results)
-        start = self.page*PAGE_SIZE
-        self.shown = self.results[start: start+PAGE_SIZE]
+        shelf_mode = self.view == 'shelf' and not self.selecting
+        ordered = self.shelf_view.ordered_books(self.results) if self.view == 'shelf' else self.results
+        n = len(ordered)
+        self.shelf_view.toolbar.setVisible(shelf_mode and bool(self.results))
+        page_size = SHELF_PAGE_SIZE if self.view == 'shelf' else PAGE_SIZE
+        self.page = max(0, min(self.page, max(0, (n-1)//page_size)))
+        start = self.page*page_size
+        self.display_order = ordered
+        self.shown = ordered[start: start+page_size]
         self.update_selection_panel()
-        self.count.setText(tx(f'{n} kitap',f'{n} book' if n == 1 else f'{n} books'))
+        self.count.setText(tx(f'{len(self.results)} kitap', f'{len(self.results)} books'))
         self.page_info.setText(tx(
             f'{start+1}–{start+len(self.shown)} / {n} kitap',
             f'{start+1}–{start+len(self.shown)} / {n} books'
         ) if n else '0')
         self.prev.setEnabled(self.page > 0)
-        self.next.setEnabled(start+PAGE_SIZE < n)
-        self.prev.setVisible(n > PAGE_SIZE)
-        self.next.setVisible(n > PAGE_SIZE)
-        self.page_info.setVisible(n > PAGE_SIZE)
+        self.next.setEnabled(start+page_size < n)
+        self.prev.setVisible(n > page_size)
+        self.next.setVisible(n > page_size)
+        self.page_info.setVisible(n > page_size)
         if not n:
+            self.shelf_view.render([])
             self.clear_cards()
             self.stack.setCurrentIndex(2)
             self.empty_title.setText(tx('İlk kitabını ekle', 'Add your first book') if not self.total else tx('Burada henüz kitap yok', 'No books here yet'))
@@ -705,12 +811,21 @@ class App(QMainWindow):
             ) if self.scope[0] == 'list' and not self.query and not any(self.filters.values()) else tx('Aramayı, filtreleri veya koleksiyon kurallarını kontrol et.', 'Check your search, filters or collection rules.')))
             self.empty_btn.setText(text('add_book') if not self.total else tx('Tüm kitaplara dön', 'Back to all books'))
             return
-        if self.view == 'grid':
+        if self.view == 'shelf' and not self.selecting:
+            self.clear_cards()
+            offset=self.shelf_view.verticalScrollBar().value()
+            self.stack.setCurrentWidget(self.shelf_view)
+            self.shelf_view.render(self.shown)
+            self.shelf_view.verticalScrollBar().setValue(offset if reuse_cards else 0)
+            return
+        if self.view == 'grid' or self.view == 'shelf':
             self.stack.setCurrentIndex(0)
             if reuse_cards and not self.selecting and [c.book for c in self.cards] == self.shown and all(c.series_context == (self.scope[0] == 'series') for c in self.cards):
                 self.reflow()
                 return
+            offset = self.scroll.verticalScrollBar().value()
             self.clear_cards()
+            reserved_rows = card_rows(self.shown)
             self.cards = [BookCard(
                 b,
                 self.theme,
@@ -721,14 +836,15 @@ class App(QMainWindow):
                 selected=b['id'] in self.selected_ids,
                 mode=self.card_mode,
                 animations=self.animations,
-                series_context=self.scope[0] == 'series'
+                series_context=self.scope[0] == 'series',
+                reserved_rows=reserved_rows
             ) for b in self.shown]
             for card in self.cards:
                 CardDrag(card, self)
             self.columns = 0
             self.reflow()
             self.resize_timer.start()
-            self.scroll.verticalScrollBar().setValue(0)
+            self.scroll.verticalScrollBar().setValue(offset if reuse_cards else 0)
         else:
             self.clear_cards()
             offset = self.table.verticalScrollBar().value()
@@ -754,6 +870,11 @@ class App(QMainWindow):
                 for c, v in enumerate(vals):
                     item = QTableWidgetItem(str(v or '—'))
                     item.setToolTip(str(v or '—'))
+                    if not loan_view and c == 3:
+                        page, total, percent = progress_of(b)
+                        detail = f'{page}/{total} · {percent}%' if total else (f'{percent}%' if b.get('reading_status') == 'read' else f'{page} {tx("sayfa", "pages")}' if page else '')
+                        if detail:
+                            item.setToolTip(f'{v} · {detail}')
                     if c == 0:
                         if self.selecting:
                             item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
@@ -797,7 +918,7 @@ class App(QMainWindow):
         if self._closing or self._building:
             return
         self.reflow_filters()
-        if not hasattr(self, 'grid') or not self.cards or self.view != 'grid':
+        if not hasattr(self, 'grid') or not self.cards or (self.view != 'grid' and not (self.view == 'shelf' and self.selecting)):
             return
         available = self.scroll.viewport().width()
         target = CARD_SIZES[self.card_size]
@@ -866,7 +987,7 @@ class App(QMainWindow):
                 reading_status=data['reading_status'],
                 cover_path=data['cover'],
                 ownership=data.get('ownership', ownership_of(data)),
-                **{key: data[key] for key in ('series', 'series_number', 'tags', 'rating', 'loan', 'reading_update') if key in data},
+                **{key: data[key] for key in ('series', 'series_number', 'tags', 'rating', 'loan', 'reading_update', 'translator', 'edition') if key in data},
                 collection=self.scope[1] if self.scope[0] == 'list' else None
             )
         QApplication.setOverrideCursor(Qt.WaitCursor)
@@ -909,8 +1030,12 @@ class App(QMainWindow):
         if b.get('reading_status') == 'in_progress':
             m.addAction(tx('Hızlı sayfa güncelle', 'Quick page update'), lambda: self.quick_progress(b))
         m.addAction(text('edit_book'), lambda: BookDialog(self, b).exec())
+        m.addAction(tx('Benzer kitap ekle', 'Add similar book'), lambda: BookDialog(self, template=b).exec())
         m.addAction(self.favorite_action_text(b), lambda: self.favorite(b))
         m.addAction(text('manage_lists'), lambda: self.manage_lists(b))
+        if b.get('reading_status') != 'read':
+            queued = any(x['id']==b['id'] for x in queue_books([b]))
+            m.addAction(tx('Okuma kuyruğundan çıkar','Remove from queue') if queued else tx('Okuma kuyruğuna ekle','Add to reading queue'),lambda:self.toggle_queue(b))
         m.addAction(tx('Sahiplik ve ödünç', 'Ownership and loans'), lambda: self.manage_loan(b))
         m.addSeparator()
         m.addAction(tx('Sil', 'Delete'), lambda: self.delete_book(b))
@@ -929,13 +1054,23 @@ class App(QMainWindow):
     def open_book(self, book, reading=False):
         # Use the current filtered/sorted result order, across page boundaries.
         # Iterative navigation avoids nested modal dialogs for previous/next.
-        while book is not None:
-            dlg = BookDetails(self, book)
-            if reading:
-                dlg.tabs.setCurrentIndex(dlg.reading_tab_index)
-            dlg.exec()
-            book = dlg.next_book
-            dlg.deleteLater()
+        order = getattr(self,'display_order',self.results)
+        self.detail_context = order if any(b['id']==book['id'] for b in order) else self.db.get_books_for_display()
+        try:
+            while book is not None:
+                if self.remember_recent:
+                    self.recent_ids = ([book['id']] + [i for i in self.recent_ids if i != book['id']])[:20]
+                    self.settings.setValue('recent_ids',self.recent_ids)
+                dlg = BookDetails(self, book)
+                if reading:
+                    dlg.tabs.setCurrentIndex(dlg.reading_tab_index)
+                dlg.exec()
+                book = dlg.next_book
+                dlg.deleteLater()
+        finally:
+            self.detail_context = None
+        if self.content_pages.currentWidget() is self.home_page:
+            self.home_page.refresh()
 
     def quick_progress(self, book):
         from reading_features import progress_of, MAX_PAGES
@@ -954,7 +1089,7 @@ class App(QMainWindow):
         layout.addLayout(row)
         layout.addLayout(dialog_footer(text('cancel'), dialog.reject, text('save'), dialog.accept))
         if dialog.exec() and field.value() != page and self.operation(lambda: self.db.update_book(book['id'], {'reading_update': {'page': field.value()}})):
-            self.refresh()
+            self.refresh(reuse_cards=True)
 
     def open_reading(self, book):
         self.open_book(book, reading=True)
@@ -1004,7 +1139,12 @@ class App(QMainWindow):
             return
         dlg = BulkDialog(self, len(self.selected_ids))
         if dlg.exec() and any(v is not None for v in dlg.changes().values()):
-            if self.operation(lambda: self.db.bulk_update(self.selected_ids, **dlg.changes())):
+            changes = dlg.changes()
+            if changes.get('status') == 'unread' and any(resets_progress(b, 'unread') for b in self.db.get_all_books() if b['id'] in self.selected_ids):
+                if not confirm_delete(self, tx('İlerlemeyi sıfırla', 'Reset progress'),
+                    tx('Seçili kitapların mevcut ilerlemesi sıfırlanacak. Önceki okuma kayıtları korunacak.', 'Current progress of selected books will reset. Previous reading records will be preserved.'), tx('Sıfırla', 'Reset')):
+                    return
+            if self.operation(lambda: self.db.bulk_update(self.selected_ids, **changes)):
                 self.finish_selection()
 
     def bulk_delete(self):
@@ -1098,13 +1238,12 @@ class App(QMainWindow):
                 self.select_scope('smart', name)
 
     def author_from_book(self, book):
-        self.scope = ('all', '')
-        self.clear_filters()
-        self.search.setText(book.get('author', ''))
+        self.select_metric('all')
+        self.filters['author'] = book.get('author','')
+        self.refresh()
 
     def filter_from_book(self, book, key):
-        self.scope = ('all', '')
-        self.clear_filters()
+        self.select_metric('all')
         self.filters['category'] = book.get('category', '')
         if key == 'subcategory':
             self.filters['subcategory'] = book.get('subcategory', '')

@@ -164,3 +164,76 @@ class ReadingUI(TestCase):
                     finally:
                         window.close()
                         app.processEvents()
+
+    def test_completed_progress_display_does_not_create_page_activity(self):
+        with mock.patch.dict(os.environ, {'QT_QPA_PLATFORM': 'offscreen'}):
+            from PySide6.QtCore import QSettings
+            from PySide6.QtWidgets import QApplication
+            from shelfy_app import App
+            from book_details import BookDetails
+            from reading_features import reading_of, all_time_insights
+            app = QApplication.instance() or QApplication([])
+            with TemporaryDirectory() as folder:
+                settings = QSettings(str(Path(folder) / 'settings.ini'), QSettings.Format.IniFormat)
+                settings.setValue('automatic_backup', False)
+                with mock.patch('data_manager.get_base_path', return_value=folder), mock.patch('shelfy_app.QSettings', return_value=settings):
+                    window = App()
+                    try:
+                        window.db.add_book('Legacy', 'Author', '', None, '', 'Novel', '', 'EN', True, 'read', reading_update={'total_pages': 450})
+                        window.refresh()
+                        window.set_card_preferences('medium', 'detailed')
+                        self.assertEqual(window.cards[0].progress_bar.value(), 100)
+                        detail = BookDetails(window, window.shown[0])
+                        self.assertEqual(detail.reading_editor.page.value(), 450)
+                        self.assertEqual(detail.reading_editor.payload(), {})
+                        detail.save()
+                        self.assertEqual(reading_of(window.db.get_all_books()[0])['sessions'], [])
+                        self.assertEqual(all_time_insights(window.db.get_all_books())['pages'], 0)
+                        window.db.add_book('New', 'Author', '', None, '', 'Novel', '', 'EN', True, 'unread', reading_update={'total_pages': 479})
+                        window.refresh()
+                        new = next(b for b in window.shown if b['title'] == 'New')
+                        detail = BookDetails(window, new)
+                        detail.reading_editor.page.setValue(20)
+                        detail.status.setCurrentIndex(detail.status.findData('read'))
+                        self.assertEqual(detail.reading_editor.page.value(), 479)
+                        self.assertEqual(detail.reading_editor.payload()['page'], 20)
+                        detail.save()
+                        self.assertEqual(all_time_insights(window.db.get_all_books())['pages'], 20)
+                    finally:
+                        window.close()
+                        app.processEvents()
+
+    def test_unknown_total_completed_card_and_editor(self):
+        with mock.patch.dict(os.environ, {'QT_QPA_PLATFORM': 'offscreen'}):
+            from PySide6.QtCore import QSettings
+            from PySide6.QtWidgets import QApplication
+            from shelfy_app import App
+            from book_details import BookDetails
+            from reading_features import reading_of, all_time_insights
+            app = QApplication.instance() or QApplication([])
+            with TemporaryDirectory() as folder:
+                settings = QSettings(str(Path(folder) / 'settings.ini'), QSettings.Format.IniFormat)
+                settings.setValue('automatic_backup', False)
+                with mock.patch('data_manager.get_base_path', return_value=folder), mock.patch('shelfy_app.QSettings', return_value=settings):
+                    window = App()
+                    try:
+                        window.db.add_book('Unknown total', 'Author', '', None, '', 'Novel', '', 'EN', True, 'read')
+                        window.refresh()
+                        window.set_card_preferences('medium', 'detailed')
+                        card = window.cards[0]
+                        self.assertEqual(card.progress_caption.text(), '100%')
+                        self.assertEqual(card.progress_bar.value(), 100)
+                        self.assertFalse(card.progress_bar.isHidden())
+                        detail = BookDetails(window, window.shown[0])
+                        editor = detail.reading_editor
+                        self.assertEqual(editor.total.value(), 0)
+                        self.assertEqual(editor.progress_label.text(), '100%')
+                        self.assertEqual(editor.progress.value(), 100)
+                        self.assertFalse(editor.progress.isHidden())
+                        self.assertEqual(editor.payload(), {})
+                        detail.save()
+                        self.assertEqual(reading_of(window.db.get_all_books()[0])['sessions'], [])
+                        self.assertEqual(all_time_insights(window.db.get_all_books())['pages'], 0)
+                    finally:
+                        window.close()
+                        app.processEvents()

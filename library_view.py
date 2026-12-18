@@ -46,6 +46,10 @@ def build_sidebar(self):
     sl.addSpacing(6)
     self.library_label = label(tx('KÜTÜPHANE', 'LIBRARY'), 'eyebrow')
     sl.addWidget(self.library_label)
+    self.home_btn = with_icon(button(tx('Okuma alanım', 'My reading space'), self.open_home, 'nav'), 'home', self.theme)
+    self.home_btn.setCheckable(True)
+    self.home_btn.setFixedHeight(34)
+    sl.addWidget(self.home_btn)
     self.nav = {}
     for key, caption in [('all', tx('Tüm kitaplar', 'All books')), ('in_progress', text('in_progress')), ('unread', text('unread')), ('read', text('read')), ('favorites', tx('Favoriler', 'Favorites')), ('wishlist', text('wishlist')), ('loans', tx('Ödünç durumu', 'Loan status'))]:
         b = with_icon(button(caption, lambda checked=False, k=key: self.select_scope(k), 'nav'), 'borrowed' if key == 'loans' else key, self.theme)
@@ -185,6 +189,9 @@ def build_header(self, ml):
     add.setMinimumWidth(116)
     self.journal_btn = with_icon(button('', self.open_journal, 'quiet', tx('Notlar ve alıntılar', 'Notes & quotes')), 'journal', self.theme, size=20)
     self.journal_btn.setFixedSize(40, 40)
+    self.global_search_btn = with_icon(button('',self.open_global_search,'quiet',tx('Hızlı arama (Ctrl+K)','Quick search (Ctrl+K)')),'search',self.theme,size=20)
+    self.global_search_btn.setFixedSize(40,40)
+    top.addWidget(self.global_search_btn,0,Qt.AlignTop)
     top.addWidget(self.journal_btn, 0, Qt.AlignTop)
     top.addWidget(add, 0, Qt.AlignTop)
     self.add_btn = add
@@ -274,6 +281,10 @@ def build_toolbar(self, ml):
     self.table_btn.setCheckable(True)
     self.table_btn.setFixedSize(34, 34)
     gl.addWidget(self.table_btn)
+    self.shelf_btn = with_icon(button('', lambda: self.set_view('shelf'), 'viewToggle', tx('Kitaplık görünümü', 'Shelf view')), 'shelf', self.theme, size=18)
+    self.shelf_btn.setCheckable(True)
+    self.shelf_btn.setFixedSize(34, 34)
+    gl.addWidget(self.shelf_btn)
     toolbar.addWidget(group)
     ml.addLayout(toolbar)
 
@@ -401,6 +412,7 @@ def build_results(self, ml):
     self.table.setSelectionMode(QAbstractItemView.SingleSelection)
     self.table.setAlternatingRowColors(True)
     self.table.setShowGrid(False)
+    self.table.horizontalHeader().setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
     self.table.verticalHeader().hide()
     self.table.verticalHeader().setDefaultSectionSize(52)
     self.table.horizontalHeader().setToolTip(tx('Sütunları seçmek için sağ tıklayın', 'Right-click to choose columns'))
@@ -432,6 +444,10 @@ def build_results(self, ml):
     self.empty_btn = button('', self.empty_action, 'primary')
     el.addWidget(self.empty_btn, 0, Qt.AlignCenter)
     self.stack.addWidget(empty)
+    from library_navigation_ui import ShelfView
+    self.shelf_view = ShelfView(self)
+    self.stack.addWidget(self.shelf_view)
+    ml.insertWidget(ml.indexOf(self.stack), self.shelf_view.toolbar)
     self.page_info = label('', 'muted')
     countrow.addWidget(self.page_info)
     self.prev = button('‹', lambda: self.change_page(-1), 'quiet', tx('Önceki sayfa', 'Previous page'))
