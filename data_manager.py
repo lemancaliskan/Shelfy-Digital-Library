@@ -48,6 +48,8 @@ def filter_books(books, *, scope=("all", ""), query="", filters=None, sort_by="s
                 return False
         if kind == "smart" and not smart_matches(book, smart_rules or {}):
             return False
+        if kind == "series" and (not canonical(name) or canonical(book.get("series")) != canonical(name)):
+            return False
         if kind == "list" and name not in book.get("lists", []):
             return False
         if query:
@@ -81,7 +83,10 @@ def filter_books(books, *, scope=("all", ""), query="", filters=None, sort_by="s
         return True
 
     results = [book for book in books if matches(book)]
-    if sort_by == "sort_newest":
+    if sort_by == "sort_series":
+        from organization import series_number
+        results.sort(key=lambda b: (canonical(b.get("series")) == "", canonical(b.get("series")), not bool(series_number(b)), series_number(b), canonical(b.get("title"))))
+    elif sort_by == "sort_newest":
         results.reverse()
     elif sort_by in ("sort_az", "sort_za"):
         results.sort(key=lambda book: normalize(book.get("title")), reverse=sort_by == "sort_za")
@@ -173,6 +178,9 @@ class JSONManager:
         data.setdefault('custom_lists', [])
         data.setdefault('smart_collections', [])
         data.setdefault('deleted_batches', [])
+        lengths = data.setdefault('series_lengths', {})
+        if not isinstance(lengths, dict) or any(not isinstance(k, str) or not k or canonical(k) != k or type(v) is not int or not 1 <= v <= 10000 for k, v in lengths.items()):
+            raise ValueError('Invalid series lengths.')
         return data
 
     def _save_data(self, data, *, restoring=False):
@@ -341,6 +349,53 @@ class JSONManager:
         if sum(map(len, batches)) == before:
             return False
         data['deleted_batches'] = [b for b in batches if b]
+        self._save_data(data)
+        return True
+
+    def get_series_lengths(self):
+        return self._load_data()['series_lengths']
+
+    def set_series_length(self, name, total):
+        key = canonical(name)
+        if not key or type(total) is not int or not 0 <= total <= 10000:
+            raise ValueError('Invalid series length.')
+        data = self._load_data()
+        books = [b for b in data['books'] if canonical(b.get('series')) == key]
+        if not books:
+            return False
+        from organization import series_number
+        if total and total < max(map(series_number, books)):
+            raise ValueError('Series length cannot be smaller than an existing book number.')
+        if total:
+            data['series_lengths'][key] = total
+        else:
+            data['series_lengths'].pop(key, None)
+        self._save_data(data)
+        return True
+
+    def rename_series(self, old_name, new_name, *, merge=False):
+        """One atomic save; preserve books, recovery history and smart rules."""
+        old, new = canonical(old_name), canonical(new_name)
+        if not old or not new or not isinstance(new_name, str):
+            raise ValueError('Series name is required.')
+        data = self._load_data()
+        books = data['books'] + [item['book'] for batch in data['deleted_batches'] for item in batch]
+        if not any(canonical(b.get('series')) == old for b in data['books']):
+            return False
+        target_exists = any(canonical(b.get('series')) == new for b in books) or new in data['series_lengths']
+        if new != old and target_exists and not merge:
+            raise ValueError('Series already exists. Use merge.')
+        for book in books:
+            if canonical(book.get('series')) == old or (merge and canonical(book.get('series')) == new):
+                book['series'] = new_name.strip()
+        for entry in data['smart_collections']:
+            if canonical(entry['rules'].get('series')) == old:
+                entry['rules']['series'] = new_name.strip()
+        if old != new:
+            lengths = data['series_lengths']
+            total = max(lengths.pop(old, 0), lengths.get(new, 0))
+            if total:
+                lengths[new] = total
         self._save_data(data)
         return True
 

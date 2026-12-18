@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (QWidget, QFrame, QVBoxLayout, QHBoxLayout, QGridL
 from theme import ROOT
 from modern_ui import tx, text, label, button, combo, set_combo, ui_icon, with_icon, divider
 from book_card import GRID_GAP
-from refinement_widgets import LibraryTable
+from refinement_widgets import LibraryTable, CollectionDropButton
 from translations import get_language
 from collection_management_ui import SORT_KEYS, filter_fields
 
@@ -53,6 +53,17 @@ def build_sidebar(self):
         b.setFixedHeight(34)
         sl.addWidget(b)
         self.nav[(key, '')] = b
+    sl.addSpacing(5)
+    sl.addWidget(divider())
+    self.collections_btn = with_icon(CollectionDropButton(self, None), 'collection', self.theme)
+    self.collections_btn.setText(tx('Koleksiyonlar', 'Collections'))
+    self.collections_btn.setCheckable(True)
+    self.collections_btn.setFixedHeight(34)
+    sl.addWidget(self.collections_btn)
+    self.series_btn = with_icon(button(tx('Seriler', 'Series'), self.open_series, 'nav'), 'series', self.theme)
+    self.series_btn.setCheckable(True)
+    self.series_btn.setFixedHeight(34)
+    sl.addWidget(self.series_btn)
     self.insights_btn = with_icon(button(tx('Okuma istatistikleri', 'Reading insights'), self.open_insights, 'nav'), 'insights', self.theme)
     self.insights_btn.setCheckable(True)
     self.insights_btn.setFixedHeight(34)
@@ -61,50 +72,7 @@ def build_sidebar(self):
     self.settings_btn.setCheckable(True)
     self.settings_btn.setFixedHeight(34)
     sl.addWidget(self.settings_btn)
-    sl.addSpacing(3)
-    sl.addWidget(divider())
-    sl.addSpacing(3)
-    row = QHBoxLayout()
-    row.setSpacing(4)
-    self.collections_toggle = button(
-        tx('KOLEKSİYONLAR', 'COLLECTIONS'),
-        self.toggle_collections,
-        'collectionToggle',
-        tx('Koleksiyonları aç/kapat', 'Expand or collapse collections')
-    )
-    self.collections_toggle.setLayoutDirection(Qt.RightToLeft)
-    self.collections_toggle.setFixedHeight(28)
-    self.update_collections_toggle_icon()
-    row.addWidget(self.collections_toggle, 1)
-    plus = with_icon(
-        button('', self.collection_menu, 'smallIcon', tx('Yeni koleksiyon (Ctrl+L)', 'New collection (Ctrl+L)')),
-        'plus',
-        self.theme,
-        size=13
-    )
-    plus.setFixedSize(26, 28)
-    row.addWidget(plus)
-    self.collection_add = plus
-    sl.addLayout(row)
-    self.list_scroll = QScrollArea()
-    self.list_scroll.setObjectName("collectionScroll")
-    self.list_scroll.viewport().setObjectName("listViewport")
-    self.list_scroll.viewport().setAttribute(Qt.WA_StyledBackground, True)
-    self.list_scroll.setWidgetResizable(True)
-    self.list_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-    self.list_scroll.setMinimumHeight(104)
-    self.list_scroll.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-    self.list_body = QWidget()
-    self.list_body.setObjectName("listBody")
-    self.list_body.setAttribute(Qt.WA_StyledBackground, True)
-    self.list_layout = QVBoxLayout(self.list_body)
-    self.list_layout.setContentsMargins(0, 0, 0, 0)
-    self.list_layout.setSpacing(4)
-    self.list_scroll.setWidget(self.list_body)
-    sl.addWidget(self.list_scroll, 1)
-    self.list_scroll.setVisible(self.collections_expanded)
-    # Let collections occupy the available space; the spacer fills it only when hidden.
-    sl.addStretch(0)
+    sl.addStretch(1)
     sl.addWidget(divider())
     prefs = QHBoxLayout()
     prefs.setSpacing(6)
@@ -159,7 +127,13 @@ def build_main_area(self):
     ml = QVBoxLayout(main)
     ml.setContentsMargins(24, 20, 24, 14)
     ml.setSpacing(9)
+    self.organization_back = button('', self.back_to_organization, 'quiet')
+    ml.addWidget(self.organization_back, 0, Qt.AlignLeft)
+    self.organization_back.hide()
     build_header(self, ml)
+    self.series_summary = label('', 'muted', True)
+    ml.addWidget(self.series_summary)
+    self.series_summary.hide()
     build_loan_tabs(self, ml)
     build_toolbar(self, ml)
     build_filters(self, ml)
@@ -252,7 +226,7 @@ def build_toolbar(self, ml):
     self.search.setToolTip(tx('Kitap, yazar, ISBN, seri, etiket, not ve alıntı ara (Ctrl+F)', 'Search titles, authors, ISBNs, series, tags, notes and quotes (Ctrl+F)'))
     self.search.textChanged.connect(self.search_changed)
     toolbar.addWidget(self.search, 1)
-    self.sort_combo = combo([(text(k), k) for k in SORT_KEYS])
+    self.sort_combo = combo([(text(k), k) for k in (*SORT_KEYS, 'sort_series')])
     set_combo(self.sort_combo, self.sort)
     self.sort_combo.setAccessibleName(text('sort_by'))
     self.sort_combo.setObjectName('sortControl')

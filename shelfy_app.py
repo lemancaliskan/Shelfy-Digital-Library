@@ -15,7 +15,7 @@ from book_dialog import BookDialog
 from library_view import build_sidebar, build_main_area, loan_tabs
 from translations import set_language, get_language
 
-from library_features import APP_VERSION, smart_matches
+from library_features import APP_VERSION, canonical
 from book_details import BookDetails
 from collection_dialog import SmartCollectionDialog
 from bulk_dialog import BulkDialog
@@ -24,8 +24,10 @@ from collection_management_ui import (LoanDialog, ownership_caption, date_captio
 from settings_ui import SettingsPage, setting_bool
 from backup_manager import automatic_backup, restore_backup, restore_json_backup
 from refinement_tools import tag_choices, adjacent_book, backup_snapshot
-from refinement_widgets import CardDrag, CollectionDropButton
+from refinement_widgets import CardDrag
 from local_jobs import LocalJobs
+from organization import series_groups, series_number
+from organization_ui import OrganizationPage, ExistingBooksDialog, series_summary
 PAGE_SIZE = 48
 
 
@@ -50,7 +52,6 @@ class App(QMainWindow):
         self.card_size = self.card_size if self.card_size in CARD_SIZES else 'medium'
         self.card_mode = self.settings.value('card_mode', 'standard')
         self.card_mode = self.card_mode if self.card_mode in CARD_MODES else 'standard'
-        self.collections_expanded = str(self.settings.value('collections_expanded', 'false')).lower() in ('1', 'true', 'yes')
         self.db = JSONManager()
         self.db._load_data()
         self.scope = ('all', '')
@@ -92,7 +93,7 @@ class App(QMainWindow):
         self.setCentralWidget(self._shell)
         self._build_ui()
         QApplication.instance().styleHints().colorSchemeChanged.connect(self.system_theme_changed)
-        for key, callback in [('Ctrl+N', self.add_book), ('Ctrl+F', self.focus_search), ('Ctrl+L', self.create_list), ('Escape', self.clear_filters)]:
+        for key, callback in [('Ctrl+N', self.add_book), ('Ctrl+F', self.focus_search), ('Ctrl+L', self.create_list), ('Escape', self.clear_current_filters)]:
             sc = QShortcut(QKeySequence(key), self)
             sc.setContext(Qt.ShortcutContext.WindowShortcut)
             sc.activated.connect(callback)
@@ -114,7 +115,6 @@ class App(QMainWindow):
         for shortcut in self.findChildren(QShortcut):
             shortcut.setEnabled(False)
         self.settings.setValue('geometry', self.saveGeometry())
-        self.settings.setValue('collections_expanded', self.collections_expanded)
         self.settings.sync()
 
     def values(self, key, category=None):
@@ -161,6 +161,10 @@ class App(QMainWindow):
         self.content_pages.addWidget(self.insights_page)
         self.settings_page = SettingsPage(self)
         self.content_pages.addWidget(self.settings_page)
+        self.collections_page = OrganizationPage(self, 'collections')
+        self.series_page = OrganizationPage(self, 'series')
+        self.content_pages.addWidget(self.collections_page)
+        self.content_pages.addWidget(self.series_page)
         layout.addWidget(self.content_pages, 1)
         self._shell.addWidget(root)
         self._shell.setCurrentWidget(root)
@@ -181,17 +185,6 @@ class App(QMainWindow):
         self.filter_panel.setVisible(self.filters_expanded)
         self.update_filter_toggle()
         self.resize_timer.start()
-
-    def toggle_collections(self):
-        self.collections_expanded = not self.collections_expanded
-        self.settings.setValue('collections_expanded', self.collections_expanded)
-        self.list_scroll.setVisible(self.collections_expanded and bool(self.db.get_custom_lists() or self.db.get_smart_collections()))
-        self.update_collections_toggle_icon()
-
-    def update_collections_toggle_icon(self):
-        self.collections_toggle.setIcon(self._tiny_toggle_icon(self.collections_expanded))
-        self.collections_toggle.setIconSize(QSize(14, 14))
-        self.collections_toggle.setToolTip(tx('Koleksiyonları kapat', 'Collapse collections') if self.collections_expanded else tx('Koleksiyonları aç', 'Expand collections'))
 
     def update_filter_toggle(self):
         active = sum(bool(v) for v in self.filters.values())
@@ -238,50 +231,48 @@ class App(QMainWindow):
             self.statusBar().showMessage(tx('Koleksiyona eklendi.', 'Added to collection.'), 3000)
 
     def rebuild_lists(self):
-        for k in list(self.nav):
-            if k[0] in ('list', 'smart'):
-                self.nav.pop(k)
-        while self.list_layout.count():
-            item = self.list_layout.takeAt(0)
-            w = item.widget()
-            if w:
-                w.hide()
-                w.deleteLater()
-        books = self.db.get_all_books()
-        counts = Counter(name for b in books for name in set(b.get('lists', [])))
-        for name in self.db.get_custom_lists():
-            b = with_icon(
-                CollectionDropButton(self, name),
-                'collection',
-                self.theme
-            )
-            b.setCheckable(True)
-            b.setFixedHeight(34)
-            count = counts[name]
-            suffix =f'  ·  {count}'
-            b.setText(b.fontMetrics().elidedText(
-                name,
-                Qt.ElideRight,
-                max(45, 140-b.fontMetrics().horizontalAdvance(suffix))
-            )+suffix)
-            self.list_layout.addWidget(b)
-            self.nav[('list', name)] = b
-        smart = self.db.get_smart_collections()
-        if smart:
-            self.list_layout.addWidget(label(tx('AKILLI', 'SMART'), 'eyebrow'))
-        for entry in smart:
-            name = entry['name']
-            b = with_icon(button(name, lambda checked=False, n=name: self.select_scope('smart', n), 'nav', name), 'filter', self.theme)
-            b.setCheckable(True)
-            b.setFixedHeight(34)
-            self.list_layout.addWidget(b)
-            self.nav[('smart', name)] = b
-        self.list_layout.addStretch()
-        self.list_scroll.setVisible(self.collections_expanded and bool(self.db.get_custom_lists() or self.db.get_smart_collections()))
+        # Retained as an internal compatibility hook; only refresh the visible index.
+        if self.content_pages.currentWidget() is self.collections_page:
+            self.collections_page.refresh()
+        elif self.content_pages.currentWidget() is self.series_page:
+            self.series_page.refresh()
+
+    def open_collections(self):
+        self.content_pages.setCurrentWidget(self.collections_page)
+        self.update_navigation()
+        self.collections_page.refresh()
+
+    def open_series(self):
+        self.content_pages.setCurrentWidget(self.series_page)
+        self.update_navigation()
+        self.series_page.refresh()
+
+    def back_to_organization(self):
+        if self.scope[0] == 'series':
+            self.open_series()
+        else:
+            self.open_collections()
+
+    def choose_drop_collection(self, ids):
+        if self._closing:
+            return
+        names = self.db.get_custom_lists()
+        if not names:
+            localized_notice(self, text('warning'), tx('Önce manuel koleksiyon oluştur.', 'Create a manual collection first.'))
+            return
+        name, ok = QInputDialog.getItem(self, tx('Koleksiyona ekle', 'Add to collection'), tx('Manuel koleksiyon seç', 'Choose a manual collection'), names, 0, False)
+        if ok and name in names:
+            self.add_to_collection(ids, name)
+
+    def pick_collection_books(self, name):
+        dlg = ExistingBooksDialog(self, name)
+        if dlg.exec():
+            self.add_to_collection(dlg.selected_ids, name)
+        dlg.deleteLater()
 
     def select_metric(self, key):
         # Counts represent the entire library, so reset all search/filter constraints.
-        self.scope = (key, '')
+        self.select_scope(key)
         self.clear_filters()
 
     def select_loan_tab(self, name):
@@ -289,21 +280,32 @@ class App(QMainWindow):
             self.select_scope('loans', name)
 
     def select_scope(self, key, name=''):
-        # Older callers can still select a loan direction directly.
         if key in ('borrowed', 'borrowed_in'):
             key, name = 'loans', 'loaned_out' if key == 'borrowed' else 'borrowed_in'
         returning = self.content_pages.currentWidget() is not self.library_page
+        previous = self.scope
         self.content_pages.setCurrentWidget(self.library_page)
-        self.update_navigation()
-        if returning and self.scope == (key, name):
+        if returning and previous == (key, name):
+            self.update_navigation()
             self.refresh(reuse_cards=True)
             self.resize_timer.start()
             return
         self.selected_ids.clear()
         self.scope = (key, name)
-        self.filters['status'] = ''
-        self.filters['stock'] = ''
-        self.filters['loan_due'] = ''
+        if key in ('series', 'list', 'smart'):
+            self.filters = {k: '' for k in self.filters}
+            self.query = ''
+            self.search.blockSignals(True)
+            self.search.clear()
+            self.search.blockSignals(False)
+        else:
+            for field in ('status', 'stock', 'loan_due'):
+                self.filters[field] = ''
+        if key == 'series' or (previous[0] == 'series' and self.sort == 'sort_series'):
+            self.sort = 'sort_series' if key == 'series' else self.default_sort
+            self.sort_combo.blockSignals(True)
+            set_combo(self.sort_combo, self.sort)
+            self.sort_combo.blockSignals(False)
         self.page = 0
         self.refresh()
         if returning:
@@ -331,6 +333,14 @@ class App(QMainWindow):
             self.filters['subcategory'] = ''
         self.page = 0
         self.refresh()
+
+    def clear_current_filters(self):
+        current = self.content_pages.currentWidget()
+        if current in (self.collections_page, self.series_page):
+            current.search.clear()
+            current.set_mode('all')
+        else:
+            self.clear_filters()
 
     def clear_filters(self):
         self.selected_ids.clear()
@@ -388,10 +398,13 @@ class App(QMainWindow):
                     icon(b, 'borrowed' if key == 'loans' else key)
             for key, caption in loan_tabs():
                 self.loan_tab_buttons[key].setText(caption)
-            self.collections_toggle.setText(tx('KOLEKSİYONLAR', 'COLLECTIONS'))
-            self.update_collections_toggle_icon()
-            icon(self.collection_add, 'plus')
-            tip(self.collection_add, tx('Yeni koleksiyon (Ctrl+L)', 'New collection (Ctrl+L)'))
+            self.collections_btn.setText(tx('Koleksiyonlar', 'Collections'))
+            icon(self.collections_btn, 'collection')
+            tip(self.collections_btn, tx('Kitabı buraya bırakıp koleksiyon seç', 'Drop books here to choose a collection'))
+            self.series_btn.setText(tx('Seriler', 'Series'))
+            icon(self.series_btn, 'series')
+            self.collections_page.update_preferences()
+            self.series_page.update_preferences()
             icon(self.theme_btn, 'sun' if self.theme == 'Dark' else 'moon')
             self.theme_btn.setAccessibleName(tx('Açık tema', 'Light theme') if self.theme == 'Dark' else tx('Koyu tema', 'Dark theme'))
             icon(self.lang_btn, 'language')
@@ -471,6 +484,10 @@ class App(QMainWindow):
         self.insights_page.refresh()
 
     def focus_search(self):
+        current = self.content_pages.currentWidget()
+        if current in (self.collections_page, self.series_page):
+            current.search.setFocus()
+            return
         self.content_pages.setCurrentWidget(self.library_page)
         self.update_navigation()
         self.search.setFocus()
@@ -480,6 +497,8 @@ class App(QMainWindow):
         showing_library = self.content_pages.currentWidget() is self.library_page
         self.insights_btn.setChecked(self.content_pages.currentWidget() is self.insights_page)
         self.settings_btn.setChecked(self.content_pages.currentWidget() is self.settings_page)
+        self.collections_btn.setChecked(self.content_pages.currentWidget() is self.collections_page or (showing_library and self.scope[0] in ('list', 'smart')))
+        self.series_btn.setChecked(self.content_pages.currentWidget() is self.series_page or (showing_library and self.scope[0] == 'series'))
         active_scope = ('loans', '') if self.scope[0] == 'loans' else self.scope
         for key, nav in self.nav.items():
             nav.setChecked(showing_library and key == active_scope)
@@ -618,7 +637,6 @@ class App(QMainWindow):
         self.update_undo()
         self.update_filters(books)
         status_counts = Counter(b.get('reading_status', 'unread') for b in books)
-        list_counts = Counter(name for b in books for name in set(b.get('lists', [])))
         for k, l in self.metrics.items():
             count = len(books) if k == 'all' else status_counts[k]
             caption = self.metric_captions[k]
@@ -632,23 +650,24 @@ class App(QMainWindow):
                 l.sizeHint().width(),
                 l.fontMetrics().horizontalAdvance(l.text()) + l.iconSize().width() + 20
             ))
-        for (kind, name), nav in self.nav.items():
-            if kind in ('list', 'smart'):
-                count = list_counts[name] if kind == 'list' else sum(smart_matches(b, smart.get(name, {})) for b in books)
-                suffix = f'  ·  {count}'
-                nav.setText(nav.fontMetrics().elidedText(
-                    name,
-                    Qt.ElideRight,
-                    max(45, 140-nav.fontMetrics().horizontalAdvance(suffix))
-                )+suffix)
         key, name = self.scope
-        self.heading.setText(name if key in ('list', 'smart') else {'all': tx('Kütüphanem', 'My library'), 'favorites': tx('Favoriler', 'Favorites'), 'loans': tx('Ödünç durumu', 'Loan status'), 'wishlist': text('wishlist'), 'read': text('read'), 'unread': text('unread'), 'in_progress': text('in_progress')}[key])
+        self.heading.setText(name if key in ('list', 'smart', 'series') else {'all': tx('Kütüphanem', 'My library'), 'favorites': tx('Favoriler', 'Favorites'), 'loans': tx('Ödünç durumu', 'Loan status'), 'wishlist': text('wishlist'), 'read': text('read'), 'unread': text('unread'), 'in_progress': text('in_progress')}[key])
         self.list_delete.setVisible(key in ('list', 'smart'))
-        self.smart_edit.setVisible(key in ('list', 'smart'))
+        self.smart_edit.setVisible(key in ('list', 'smart', 'series'))
         self.smart_edit.setText(tx('Kurallar', 'Rules') if key == 'smart' else tx('Düzenle', 'Edit'))
+        self.organization_back.setVisible(key in ('list', 'smart', 'series'))
+        self.organization_back.setText(tx('‹ Seriler', '‹ Series') if key == 'series' else tx('‹ Koleksiyonlar', '‹ Collections'))
+        self.series_summary.setVisible(key == 'series')
+        if key == 'series':
+            group = next((g for g in series_groups(books, self.db.get_series_lengths()) if g['key'] == canonical(name)), None)
+            self.series_summary.setText(series_summary(group) if group else tx('Bu seride kayıtlı kitap yok.', 'No recorded books in this series.'))
         self.update_navigation()
         if self.content_pages.currentWidget() is self.insights_page:
             self.insights_page.refresh()
+        elif self.content_pages.currentWidget() is self.collections_page:
+            self.collections_page.refresh(books)
+        elif self.content_pages.currentWidget() is self.series_page:
+            self.series_page.refresh(books)
         self.results = filter_books(
             books, scope=self.scope, query=self.query,
             filters=self.filters, sort_by=self.sort, smart_rules=smart.get(name) if key == 'smart' else None,
@@ -688,7 +707,7 @@ class App(QMainWindow):
             return
         if self.view == 'grid':
             self.stack.setCurrentIndex(0)
-            if reuse_cards and not self.selecting and [c.book for c in self.cards] == self.shown:
+            if reuse_cards and not self.selecting and [c.book for c in self.cards] == self.shown and all(c.series_context == (self.scope[0] == 'series') for c in self.cards):
                 self.reflow()
                 return
             self.clear_cards()
@@ -701,7 +720,8 @@ class App(QMainWindow):
                 selection_callback=self.set_selected if self.selecting else None,
                 selected=b['id'] in self.selected_ids,
                 mode=self.card_mode,
-                animations=self.animations
+                animations=self.animations,
+                series_context=self.scope[0] == 'series'
             ) for b in self.shown]
             for card in self.cards:
                 CardDrag(card, self)
@@ -729,6 +749,8 @@ class App(QMainWindow):
                     vals = [b.get('title', ''), b.get('author', ''), loan['person'], date_caption(loan['date']), due, ownership_caption(ownership_of(b))]
                 else:
                     vals = [b.get('title', ''), b.get('author', ''), b.get('category', ''), text(b.get('reading_status', 'unread')), b.get('language', ''), ownership_caption(ownership_of(b))]
+                if self.scope[0] == 'series' and series_number(b):
+                    vals[0] = f'#{series_number(b)} · {vals[0]}'
                 for c, v in enumerate(vals):
                     item = QTableWidgetItem(str(v or '—'))
                     item.setToolTip(str(v or '—'))
@@ -817,8 +839,10 @@ class App(QMainWindow):
             return False
 
     def add_book(self):
+        if self.content_pages.currentWidget() is not self.library_page:
+            self.select_scope('all')
         while True:
-            dlg = BookDialog(self)
+            dlg = BookDialog(self, initial_series=self.scope[1] if self.scope[0] == 'series' else '')
             if not dlg.exec() or not dlg.add_another:
                 break
 
@@ -1016,12 +1040,6 @@ class App(QMainWindow):
             self.refresh()
             self.statusBar().showMessage(tx('Kitaplar geri yüklendi.', 'Books restored.'), 3000)
 
-    def collection_menu(self):
-        menu = QMenu(self)
-        menu.addAction(tx('Manuel koleksiyon', 'Manual collection'), self.create_list)
-        menu.addAction(tx('Akıllı koleksiyon', 'Smart collection'), self.create_smart_collection)
-        exec_action_menu(menu, self.collection_add)
-
     def save_filters_as_collection(self):
         mapping = {'stock': 'ownership', 'status': 'reading_status'}
         rules = {mapping.get(k, k): int(v) if k == 'rating' else v for k, v in self.filters.items() if v}
@@ -1034,6 +1052,9 @@ class App(QMainWindow):
         self.smart_collection_dialog()
 
     def edit_collection(self):
+        if self.scope[0] == 'series':
+            self.series_menu(self.scope[1], self.smart_edit)
+            return
         if self.scope[0] == 'smart':
             self.edit_smart_collection()
             return
@@ -1041,6 +1062,7 @@ class App(QMainWindow):
             return
         name = self.scope[1]
         menu = QMenu(self)
+        menu.addAction(tx('Mevcut kitap ekle', 'Add existing books'), lambda: self.pick_collection_books(name))
         menu.addAction(tx('Yeniden adlandır', 'Rename'), lambda: self.rename_collection(name))
         names = self.db.get_custom_lists()
         up = menu.addAction(tx('Yukarı taşı', 'Move up'), lambda: self.move_collection(name, -1))
@@ -1052,7 +1074,8 @@ class App(QMainWindow):
     def rename_collection(self, name):
         new, ok = QInputDialog.getText(self, tx('Koleksiyonu düzenle', 'Edit collection'), tx('Koleksiyon adı', 'Collection name'), text=name)
         if ok and self.operation(lambda: self.db.rename_collection(name, new)):
-            self.scope = ('list', new.strip())
+            if self.scope == ('list', name):
+                self.scope = ('list', new.strip())
             self.rebuild_lists()
             self.refresh()
 
@@ -1071,10 +1094,7 @@ class App(QMainWindow):
         if dlg.exec():
             name, rules = dlg.result_data
             if self.operation(lambda: self.db.save_smart_collection(name, rules, entry.get('name') if entry else None)):
-                self.collections_expanded = True
-                self.settings.setValue('collections_expanded', True)
                 self.rebuild_lists()
-                self.update_collections_toggle_icon()
                 self.select_scope('smart', name)
 
     def author_from_book(self, book):
@@ -1119,27 +1139,64 @@ class App(QMainWindow):
             )
             return
         if self.operation(lambda: (self.db.add_custom_list(name), True)[1]):
-            self.collections_expanded = True
-            self.settings.setValue('collections_expanded', True)
             self.rebuild_lists()
-            self.update_collections_toggle_icon()
             self.select_scope('list', name)
 
     def delete_list(self):
-        if self.scope[0] not in ('list', 'smart'):
+        if self.scope[0] in ('list', 'smart'):
+            self.delete_collection(*self.scope)
+
+    def delete_collection(self, kind, name):
+        if kind not in ('list', 'smart'):
             return
-        name = self.scope[1]
-        if not confirm_delete(
-            self,
-            text('list_delete'),
-            text('list_delete_confirm').format(selected=name),
-            tx('Listeyi sil', 'Delete list')
-        ):
+        if not confirm_delete(self, tx('Koleksiyonu sil', 'Delete collection'),
+                tx(f'“{name}” koleksiyonu silinsin mi? Kitapların silinmeyecek.', f'Delete “{name}”? Your books will not be deleted.'),
+                tx('Koleksiyonu sil', 'Delete collection')):
             return
-        smart = self.scope[0] == 'smart'
-        if self.operation(lambda: self.db.delete_smart_collection(name) if smart else (self.db.delete_custom_list(name), True)[1]):
-            self.scope = ('all', '')
-            self.rebuild_lists()
+        if self.operation(lambda: self.db.delete_smart_collection(name) if kind == 'smart' else (self.db.delete_custom_list(name), True)[1]):
+            if self.scope == (kind, name):
+                self.scope = ('all', '')
+            self.open_collections()
+            self.refresh()
+
+    def series_menu(self, name, anchor):
+        menu = QMenu(self)
+        menu.addAction(tx('Seriyi aç', 'Open series'), lambda: self.select_scope('series', name))
+        def add():
+            self.select_scope('series', name)
+            self.add_book()
+        menu.addAction(tx('Seriye kitap ekle', 'Add book to series'), add)
+        menu.addAction(tx('Seri uzunluğu', 'Series length'), lambda: self.edit_series_length(name))
+        menu.addAction(tx('Yeniden adlandır', 'Rename'), lambda: self.rename_series(name))
+        menu.addAction(tx('Başka seriyle birleştir', 'Merge with another series'), lambda: self.merge_series(name))
+        exec_action_menu(menu, anchor)
+
+    def edit_series_length(self, name):
+        current = self.db.get_series_lengths().get(canonical(name), 0)
+        value, ok = QInputDialog.getInt(self, tx('Seri uzunluğu', 'Series length'),
+            tx('Toplam kitap sayısı (0 = bilinmiyor)', 'Total number of books (0 = unknown)'), current, 0, 10000)
+        if ok and self.operation(lambda: self.db.set_series_length(name, value)):
+            self.refresh()
+
+    def rename_series(self, name):
+        new, ok = QInputDialog.getText(self, tx('Seriyi yeniden adlandır', 'Rename series'), tx('Seri adı', 'Series name'), text=name)
+        if ok and new.strip() and self.operation(lambda: self.db.rename_series(name, new)):
+            if self.scope[0] == 'series' and canonical(self.scope[1]) == canonical(name):
+                self.scope = ('series', new.strip())
+            self.refresh()
+
+    def merge_series(self, name):
+        choices = [g['name'] for g in series_groups(self.db.get_all_books()) if g['key'] != canonical(name)]
+        if not choices:
+            localized_notice(self, text('warning'), tx('Birleştirilecek başka seri yok.', 'No other series to merge.'))
+            return
+        target, ok = QInputDialog.getItem(self, tx('Serileri birleştir', 'Merge series'), tx('Hedef seri', 'Target series'), choices, 0, False)
+        if not ok or not confirm_delete(self, tx('Serileri birleştir', 'Merge series'),
+                tx(f'“{name}” serisi “{target}” ile birleşsin mi? Kitaplar ve sıra numaraları korunur. İki toplamdan büyük olan kullanılır.', f'Merge “{name}” into “{target}”? Books and numbers are preserved. The larger declared total is retained.'), tx('Birleştir', 'Merge')):
+            return
+        if self.operation(lambda: self.db.rename_series(name, target, merge=True)):
+            if self.scope[0] == 'series' and canonical(self.scope[1]) == canonical(name):
+                self.scope = ('series', target)
             self.refresh()
 
     def manage_lists(self, book):

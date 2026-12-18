@@ -32,7 +32,6 @@ class WidgetVisibilityTests(TestCase):
             try:
                 with TemporaryDirectory() as folder:
                     settings = QSettings(str(Path(folder) / 'settings.ini'), QSettings.Format.IniFormat)
-                    settings.setValue('collections_expanded', True)
                     settings.setValue('automatic_backup', False)
                     with (mock.patch('data_manager.get_base_path', return_value=folder),
                           mock.patch('shelfy_app.QSettings', return_value=settings)):
@@ -53,7 +52,12 @@ class WidgetVisibilityTests(TestCase):
                             self.assertTrue(window.cards)
                             self.assertFalse(window.cards[0].rating_label.isHidden())
                             self.assertFalse(window.cards[0].rating_label.pixmap().isNull())
-                            self.assertFalse(window.list_scroll.isWindow())
+                            window.open_collections()
+                            app.processEvents()
+                            self.assertFalse(window.collections_page.isWindow())
+                            window.open_series()
+                            app.processEvents()
+                            self.assertFalse(window.series_page.isWindow())
                             self.assertEqual(observer.detached, [])
                         finally:
                             window.close()

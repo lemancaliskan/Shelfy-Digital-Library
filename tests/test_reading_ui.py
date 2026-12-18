@@ -118,7 +118,8 @@ class ReadingUI(TestCase):
                     try:
                         sidebar_layout = window.settings_btn.parentWidget().layout()
                         self.assertEqual(sidebar_layout.indexOf(window.settings_btn), sidebar_layout.indexOf(window.insights_btn) + 1)
-                        self.assertLess(sidebar_layout.indexOf(window.settings_btn), sidebar_layout.indexOf(window.list_scroll))
+                        self.assertLess(sidebar_layout.indexOf(window.collections_btn), sidebar_layout.indexOf(window.series_btn))
+                        self.assertLess(sidebar_layout.indexOf(window.series_btn), sidebar_layout.indexOf(window.insights_btn))
                         preferences_index = next(i for i in range(sidebar_layout.count())
                                                  if sidebar_layout.itemAt(i).layout() is not None
                                                  and sidebar_layout.itemAt(i).layout().indexOf(window.theme_btn) >= 0)

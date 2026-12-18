@@ -110,9 +110,10 @@ def cover_pixmap(book, size, theme):
 
 class BookCard(QWidget):
     """Responsive cover-first card; fixed slot keeps neighbours stable on hover."""
-    def __init__(self, book, theme, open_book, quick_menu=None, parent=None, selection_callback=None, selected=False, mode="standard", animations=True):
+    def __init__(self, book, theme, open_book, quick_menu=None, parent=None, selection_callback=None, selected=False, mode="standard", animations=True, series_context=False):
         super().__init__(parent)
         self.book = book
+        self.series_context = series_context
         self.mode = mode
         self.animations = animations
         self.selection_callback = selection_callback
@@ -272,6 +273,11 @@ class BookCard(QWidget):
         self.cover.setIconSize(size)
         self.cover.setFixedHeight(cover_h+2)
         full = str(self.book.get('title') or text('no_title'))
+        if self.series_context:
+            from organization import series_number
+            if series_number(self.book):
+                full = f'#{series_number(self.book)} · {full}'
+        self.title.setToolTip(full)
         self.title.ensurePolished()
         fm = self.title.fontMetrics()
         limit = width-26
