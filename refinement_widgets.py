@@ -44,14 +44,14 @@ class CardDrag(QObject):
 
 class CollectionDropButton(QPushButton):
     def __init__(self, app, name):
-        super().__init__(name)
+        super().__init__(name or tx('Koleksiyonlar', 'Collections'))
         self.app, self.name = app, name
         self.setObjectName('nav')
         self.setCursor(Qt.PointingHandCursor)
-        self.setToolTip(name)
-        self.setAccessibleName(name)
+        self.setToolTip(name or tx('Kitabı buraya bırakıp koleksiyon seç', 'Drop books here to choose a collection'))
+        self.setAccessibleName(name or tx('Koleksiyonlar', 'Collections'))
         self.setAcceptDrops(True)
-        self.clicked.connect(lambda: app.select_scope('list', name))
+        self.clicked.connect(lambda: app.select_scope('list', name) if name is not None else app.open_collections())
 
     def ids(self, event):
         if event.source() is None or not event.mimeData().hasFormat(MIME):
@@ -94,7 +94,7 @@ class CollectionDropButton(QPushButton):
             event.setDropAction(Qt.CopyAction)
             event.accept()
             app, name = self.app, self.name
-            QTimer.singleShot(0, app, lambda: app.add_to_collection(ids, name))
+            QTimer.singleShot(0, app, lambda: app.add_to_collection(ids, name) if name is not None else app.choose_drop_collection(ids))
 
 
 class LibraryTable(QTableWidget):

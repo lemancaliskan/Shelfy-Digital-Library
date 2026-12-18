@@ -2,7 +2,7 @@
 import re
 import unicodedata
 
-APP_VERSION = '3.6.1'
+APP_VERSION = '3.6.2'
 SCHEMA_VERSION = 5
 
 

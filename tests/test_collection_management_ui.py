@@ -61,7 +61,7 @@ class CollectionManagementUI(TestCase):
                         window.close()
                         app.processEvents()
 
-    def test_collection_sidebar_uses_available_height(self):
+    def test_collection_page_and_loan_tab_geometry(self):
         with mock.patch.dict(os.environ, {'QT_QPA_PLATFORM': 'offscreen'}):
             from PySide6.QtCore import QSettings, Qt
             from PySide6.QtWidgets import QApplication
@@ -69,7 +69,6 @@ class CollectionManagementUI(TestCase):
             app = QApplication.instance() or QApplication([])
             with TemporaryDirectory() as folder:
                 settings = QSettings(str(Path(folder) / 'settings.ini'), QSettings.Format.IniFormat)
-                settings.setValue('collections_expanded', True)
                 with mock.patch('data_manager.get_base_path', return_value=folder), mock.patch('shelfy_app.QSettings', return_value=settings):
                     window = App()
                     try:
@@ -80,10 +79,17 @@ class CollectionManagementUI(TestCase):
                         window.resize(1365, 820)
                         window.show()
                         app.processEvents()
-                        self.assertTrue(window.list_scroll.isVisible())
-                        self.assertGreaterEqual(window.list_scroll.height(), 104)
-                        self.assertGreater(window.list_scroll.maximumHeight(), 180)
-                        self.assertEqual(window.list_scroll.verticalScrollBar().maximum(), 0)
+                        window.open_collections()
+                        app.processEvents()
+                        self.assertIs(window.content_pages.currentWidget(), window.collections_page)
+                        self.assertTrue(window.collections_btn.isChecked())
+                        self.assertFalse(window.collections_page.isWindow())
+                        self.assertFalse(hasattr(window, 'list_scroll'))
+                        self.assertEqual(len(window.collections_page.groups), 3)
+                        self.assertEqual(len(window.collections_page.cards), 3)
+                        window.collections_page.tabs['smart'].click()
+                        self.assertEqual(len(window.collections_page.cards), 1)
+                        window.collections_page.tabs['all'].click()
                         window.select_scope('loans')
 
                         def assert_tab_geometry():
@@ -102,10 +108,12 @@ class CollectionManagementUI(TestCase):
                         assert_tab_geometry()
                         window.toggle_language()
                         assert_tab_geometry()
-                        window.toggle_collections()
-                        self.assertTrue(window.list_scroll.isHidden())
-                        window.toggle_collections()
-                        self.assertFalse(window.list_scroll.isHidden())
+                        window.open_collections()
+                        window.collections_page.cards[('list','World')].click()
+                        self.assertEqual(window.scope, ('list','World'))
+                        self.assertTrue(window.collections_btn.isChecked())
+                        window.organization_back.click()
+                        self.assertIs(window.content_pages.currentWidget(), window.collections_page)
                     finally:
                         window.close()
                         app.processEvents()

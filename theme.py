@@ -152,6 +152,10 @@ def stylesheet(theme):
     QPushButton#primary {{ color:{fg}; font-weight:600; background:{PRIMARY_COLOR}; border:1px solid {PRIMARY_COLOR}; border-radius:9px; }}
     QPushButton#primary:hover {{ background:{ACCENT_COLOR}; border-color:{ACCENT_COLOR}; }}
     QPushButton#primary:focus {{ border-color:{BORDER_COLOR}; }}
+    QFrame#organizationCard {{ background:{p['card']}; border:1px solid {p['cardedge']}; border-radius:12px; }}
+    QPushButton#organizationTitle {{ background:transparent; border:1px solid transparent; padding:2px 0; text-align:left; font-size:15px; font-weight:600; color:{p['title']}; }}
+    QPushButton#organizationTitle:hover {{ color:{p['accent']}; }}
+    QPushButton#organizationTitle:focus, QPushButton#organizationTitle[dropTarget="true"] {{ border:1px solid {p['accent']}; background:{p['soft']}; }}
     QFrame#bookCard {{ background:{p['card']}; border:1px solid {p['cardedge']}; border-radius:14px; }}
     QPushButton#bookTitleButton {{ color:{p['title']}; background:transparent; border:1px solid transparent; text-align:left; padding:0; min-height:0; font-size:14px; font-weight:600; }}
     QPushButton#bookTitleButton:focus {{ border-color:{p['accent']}; }}

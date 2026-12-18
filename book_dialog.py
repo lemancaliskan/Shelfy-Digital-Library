@@ -20,7 +20,7 @@ from modern_ui import confirm_delete
 
 
 class BookDialog(QDialog):
-    def __init__(self, parent, book=None):
+    def __init__(self, parent, book=None, *, initial_series=''):
         super().__init__(parent)
         self.parent_app = parent
         self.book = book or {}
@@ -141,7 +141,7 @@ class BookDialog(QDialog):
         extra = QFormLayout(self.optional_panel)
         extra.setContentsMargins(0, 0, 0, 0)
         self.series = combo([('', '')] + [(x, x) for x in parent.values('series')], True)
-        self.series.setCurrentText(str(self.book.get('series') or ''))
+        self.series.setCurrentText(str(self.book.get('series') or (initial_series if book is None else '') or ''))
         self.series_number = QSpinBox()
         self.series_number.setRange(0, 10000)
         self.series_number.setSpecialValueText(tx('Belirtilmedi', 'Not specified'))
@@ -161,7 +161,7 @@ class BookDialog(QDialog):
                               (tx('Toplam sayfa', 'Total pages'), self.pages), (tx('Puanım', 'My rating'), self.rating)]:
             extra.addRow(title, widget)
         optional_l.addWidget(self.optional_panel)
-        expanded = bool(self.book.get('series') or tags_of(self.book))
+        expanded = bool(self.series.currentText() or tags_of(self.book))
         toggle.setChecked(expanded)
         self.optional_panel.setVisible(expanded)
         toggle.toggled.connect(self.optional_panel.setVisible)
