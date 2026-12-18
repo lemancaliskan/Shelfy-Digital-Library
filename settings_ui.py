@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (QApplication, QVBoxLayout, QHBoxLayout, QFormLayo
 from modern_ui import tx, text, label, button, combo, set_combo, divider, themed_scroll, confirm_delete, localized_notice
 from collection_management_ui import SORT_KEYS, import_csv, export_csv
 from backup_manager import make_backup, restore_backup
+from refinement_tools import backup_snapshot, unused_covers, quarantine_covers
 from library_features import APP_VERSION
 from translations import get_language
 
@@ -50,6 +51,14 @@ class SettingsPage(QWidget):
             self._localized.append((widget, tr, en, 'accessible'))
             form.addRow(field, widget)
         layout.addLayout(form)
+        layout.addWidget(self.localized_label('Kart önizlemesi', 'Card preview', 'section'))
+        self.preview_host = QWidget()
+        self.preview_layout = QHBoxLayout(self.preview_host)
+        self.preview_layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.preview_host)
+        self.preview_card = None
+        for control in (self.size, self.mode, self.theme):
+            control.currentIndexChanged.connect(self.update_card_preview)
         layout.addWidget(divider())
         layout.addWidget(self.localized_label('Kütüphane deneyimi', 'Library experience', 'section'))
         self.animations = self.localized_check('Kart animasyonlarını kullan', 'Enable card animations')
@@ -69,6 +78,8 @@ class SettingsPage(QWidget):
                                   ('Veri klasörünü aç', 'Open data folder', self.open_folder)]:
             layout.addWidget(self.localized_button(tr, en, callback))
         layout.addWidget(divider())
+        layout.addWidget(self.localized_button('Silinen kitaplar', 'Deleted books', self.deleted_books))
+        layout.addWidget(self.localized_button('Kullanılmayan kapakları ayır', 'Quarantine unused covers', self.cleanup_covers))
         layout.addWidget(self.localized_label('CSV aktarımı', 'CSV transfer', 'section'))
         row = QHBoxLayout()
         row.addWidget(self.localized_button('CSV içe aktar', 'Import CSV', lambda: import_csv(parent)))
@@ -153,6 +164,30 @@ class SettingsPage(QWidget):
                 widget.setItemText(widget.findData(value), tx(tr, en))
         for i in range(self.sort.count()):
             self.sort.setItemText(i, text(self.sort.itemData(i)))
+        self.update_card_preview()
+
+    def update_card_preview(self, *_):
+        from book_card import BookCard
+        from reading_ui import CARD_SIZES
+        from theme import stylesheet
+        chosen = self.theme.currentData()
+        theme = ('Dark' if QApplication.instance().styleHints().colorScheme() == Qt.ColorScheme.Dark else 'Light') if chosen == 'System' else chosen
+        if theme not in ('Light', 'Dark'):
+            theme = self.app.theme
+        if self.preview_card is not None:
+            self.preview_layout.removeWidget(self.preview_card)
+            self.preview_card.hide()
+            self.preview_card.deleteLater()
+        book = {'id': 'preview', 'title': tx('Örnek kitap', 'Sample book'), 'author': tx('Örnek yazar', 'Sample author'),
+                'cover': 'default', 'reading_status': 'in_progress', 'rating': 4,
+                'reading': {'format': 'print', 'total_pages': 240, 'sessions': [{'page': 96}]}}
+        self.preview_card = BookCard(book, theme, lambda *_: None, parent=self.preview_host,
+                                     mode=self.mode.currentData() or 'standard', animations=False)
+        self.preview_card.set_card_width(CARD_SIZES.get(self.size.currentData(), 180))
+        self.preview_card.setStyleSheet(stylesheet(theme))
+        self.preview_card.cover.setEnabled(False)
+        self.preview_card.title.setEnabled(False)
+        self.preview_layout.addWidget(self.preview_card, 0, Qt.AlignLeft)
 
     def load_values(self):
         """Restore saved preferences, without navigating away from Settings."""
@@ -163,6 +198,7 @@ class SettingsPage(QWidget):
         self.animations.setChecked(self.app.animations)
         self.remember.setChecked(self.app.remember_view)
         self.auto.setChecked(setting_bool(self.app.settings, 'automatic_backup'))
+        self.update_card_preview()
 
     def apply(self):
         self.app.apply_settings(self)
@@ -177,23 +213,53 @@ class SettingsPage(QWidget):
             return
         if not path.lower().endswith('.zip'):
             path += '.zip'
-        QApplication.setOverrideCursor(Qt.WaitCursor)
+        if self.app.jobs.busy:
+            localized_notice(self, tx('Yedekleme', 'Backup'), tx('Başka bir yerel işlem devam ediyor.', 'Another local operation is running.'))
+            return
         try:
-            missing = make_backup(self.app.db, path)
+            snapshot = backup_snapshot(self.app.db)
+        except Exception as error:
+            localized_notice(self, tx('Yedekleme', 'Backup'), str(error))
+            return
+        self.app.statusBar().showMessage(tx('Yedek hazırlanıyor…', 'Creating backup…'))
+        def finished(missing, error):
+            self.app.statusBar().clearMessage()
+            message = str(error) if error else tx('Yedek oluşturuldu ve doğrulandı.', 'Backup created and verified.')
+            if not error and missing:
+                message += '\n' + tx(f'{len(missing)} kapak dosyası zaten eksikti.', f'{len(missing)} cover files were already missing.')
+            localized_notice(self, tx('Yedekleme', 'Backup'), message)
+        self.app.jobs.start(lambda: make_backup(snapshot, path), finished)
+
+    def cleanup_covers(self):
+        title = tx('Kullanılmayan kapaklar', 'Unused covers')
+        if self.app.jobs.busy:
+            localized_notice(self, title, tx('Başka bir yerel işlem devam ediyor.', 'Another local operation is running.'))
+            return
+        try:
+            paths = unused_covers(self.app.db)
+            if not paths:
+                localized_notice(self, title, tx('Ayrılabilecek kapak bulunamadı.', 'No eligible covers found.'))
+                return
+            if not confirm_delete(self, title, tx(f'{len(paths)} kapak ayrı bir yerel klasöre taşınacak. Hiçbir dosya kalıcı silinmez.', f'{len(paths)} covers will be moved to a separate local folder. No files will be permanently deleted.'), tx('Ayır', 'Quarantine')):
+                return
+            if self.app.jobs.busy:
+                raise ValueError(tx('Başka bir yerel işlem başladı.', 'Another local operation started.'))
+            target, count = quarantine_covers(self.app.db, paths)
+            message = tx(f'{count} kapak ayrıldı.', f'{count} covers quarantined.') + (f'\n{target}' if target else '')
         except Exception as error:
             message = str(error)
-        else:
-            message = tx('Yedek oluşturuldu ve doğrulandı.', 'Backup created and verified.')
-            if missing:
-                message += '\n' + tx(f'{len(missing)} kapak dosyası zaten eksikti.', f'{len(missing)} cover files were already missing.')
-        finally:
-            QApplication.restoreOverrideCursor()
-        localized_notice(self, tx('Yedekleme', 'Backup'), message)
+        localized_notice(self, title, message)
 
     def restore(self):
+        if self.app.jobs.busy:
+            localized_notice(self, tx('Geri yükleme', 'Restore'), tx('Başka bir yerel işlem devam ediyor.', 'Another local operation is running.'))
+            return
         path, _ = QFileDialog.getOpenFileName(self, tx('Yedeği seç', 'Choose backup'), str(Path(self.app.db.data_folder) / 'backups'), 'ZIP (*.zip)')
         if not path or not confirm_delete(self, tx('Kütüphaneyi geri yükle', 'Restore library'),
                 tx('Mevcut kütüphane yedeklenip seçilen arşivle değiştirilecek. Devam edilsin mi?', 'Your current library will be backed up and replaced by the selected archive. Continue?'), tx('Geri yükle', 'Restore')):
+            return
+        if self.app.jobs.busy:
+            localized_notice(self, tx('Geri yükleme', 'Restore'), tx('Başka bir yerel işlem başladı.', 'Another local operation started.'))
             return
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
@@ -208,6 +274,10 @@ class SettingsPage(QWidget):
         finally:
             QApplication.restoreOverrideCursor()
         localized_notice(self, tx('Geri yükleme', 'Restore'), message)
+
+    def deleted_books(self):
+        from refined_ui import DeletedBooksDialog
+        DeletedBooksDialog(self.app).exec()
 
     def open_folder(self):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(self.app.db.data_folder).resolve())))

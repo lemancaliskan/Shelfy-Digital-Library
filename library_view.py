@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (QWidget, QFrame, QVBoxLayout, QHBoxLayout, QGridL
 from theme import ROOT
 from modern_ui import tx, text, label, button, combo, set_combo, ui_icon, with_icon, divider
 from book_card import GRID_GAP
+from refinement_widgets import LibraryTable
 from translations import get_language
 from collection_management_ui import SORT_KEYS, filter_fields
 
@@ -208,6 +209,9 @@ def build_header(self, ml):
     )
     add.setFixedHeight(40)
     add.setMinimumWidth(116)
+    self.journal_btn = with_icon(button('', self.open_journal, 'quiet', tx('Notlar ve alıntılar', 'Notes & quotes')), 'journal', self.theme, size=20)
+    self.journal_btn.setFixedSize(40, 40)
+    top.addWidget(self.journal_btn, 0, Qt.AlignTop)
     top.addWidget(add, 0, Qt.AlignTop)
     self.add_btn = add
     ml.addLayout(top)
@@ -245,7 +249,7 @@ def build_toolbar(self, ml):
     self.search_action = self.search.addAction(ui_icon('search', self.theme), QLineEdit.LeadingPosition)
     self.search.setClearButtonEnabled(True)
     self.search.setAccessibleName(text('search_placeholder'))
-    self.search.setToolTip(tx('Kitap, yazar, ISBN, yayınevi, özet veya ödünç kişi (Ctrl+F)', 'Title, author, ISBN, publisher, summary or loan contact (Ctrl+F)'))
+    self.search.setToolTip(tx('Kitap, yazar, ISBN, seri, etiket, not ve alıntı ara (Ctrl+F)', 'Search titles, authors, ISBNs, series, tags, notes and quotes (Ctrl+F)'))
     self.search.textChanged.connect(self.search_changed)
     toolbar.addWidget(self.search, 1)
     self.sort_combo = combo([(text(k), k) for k in SORT_KEYS])
@@ -331,6 +335,8 @@ def build_filters(self, ml):
     self.filter_clear = clear
     index = len(self.filter_cells)
     fl.addWidget(clear, index // 3, index % 3, Qt.AlignBottom)
+    self.save_filter_collection = button(tx('Koleksiyon olarak kaydet', 'Save as collection'), self.save_filters_as_collection, 'quiet')
+    fl.addWidget(self.save_filter_collection, index // 3 + 1, 0, 1, 3)
     ml.addWidget(self.filter_panel)
     self.filter_panel.setVisible(self.filters_expanded)
     ml.addSpacing(2)
@@ -353,11 +359,23 @@ def build_results(self, ml):
     self.select_btn = button(tx('Seç', 'Select'), self.toggle_selection, 'quiet')
     self.select_btn.setCheckable(True)
     countrow.addWidget(self.select_btn)
-    self.smart_edit = button(tx('Kurallar', 'Rules'), self.edit_smart_collection, 'quiet')
+    self.smart_edit = button(tx('Kurallar', 'Rules'), self.edit_collection, 'quiet')
     countrow.addWidget(self.smart_edit)
     self.list_delete = button(tx('Listeyi sil', 'Delete list'), self.delete_list, 'danger')
     countrow.addWidget(self.list_delete)
     ml.addLayout(countrow)
+    self.chip_scroll = QScrollArea()
+    self.chip_scroll.setFrameShape(QFrame.NoFrame)
+    self.chip_scroll.setWidgetResizable(True)
+    self.chip_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+    self.chip_scroll.setFixedHeight(48)
+    chip_body = QWidget()
+    self.chip_layout = QHBoxLayout(chip_body)
+    self.chip_layout.setContentsMargins(0, 0, 0, 0)
+    self.chip_layout.setSpacing(5)
+    self.chip_scroll.setWidget(chip_body)
+    ml.addWidget(self.chip_scroll)
+    self.chip_scroll.hide()
     self.bulk_panel = QFrame()
     self.bulk_panel.setObjectName('actionPanel')
     bulk = QHBoxLayout(self.bulk_panel)
@@ -402,7 +420,7 @@ def build_results(self, ml):
     self.grid.setAlignment(Qt.AlignTop | Qt.AlignLeft)
     self.scroll.setWidget(self.grid_body)
     self.stack.addWidget(self.scroll)
-    self.table = QTableWidget(0, 6)
+    self.table = LibraryTable(self)
     self.table.setHorizontalHeaderLabels([tx('Kitap', 'Book'), tx('Yazar', 'Author'), tx('Kategori', 'Category'), tx('Durum', 'Status'), tx('Dil', 'Language'), tx('Sahiplik', 'Ownership')])
     self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
     self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
@@ -411,8 +429,7 @@ def build_results(self, ml):
     self.table.setShowGrid(False)
     self.table.verticalHeader().hide()
     self.table.verticalHeader().setDefaultSectionSize(52)
-    self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
-    self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+    self.table.horizontalHeader().setToolTip(tx('Sütunları seçmek için sağ tıklayın', 'Right-click to choose columns'))
     self.table.setIconSize(QSize(28, 40))
     self.table.cellDoubleClicked.connect(lambda r, c: self.open_book(self.shown[r]) if not self.selecting else None)
     self.table.itemChanged.connect(self.table_selection_changed)

@@ -167,6 +167,8 @@ def stylesheet(theme):
     QLabel#headerDot {{ color:{p['muted']}; font-size:12px; }}
     QLabel#resultCount {{ font-size:13px; font-weight:600; color:{p['muted']}; }}
     /* Loan tab: 24px content + 20px vertical padding + 2px underline = 46px. */
+    QPushButton#nav[dropTarget="true"] {{ border:1px solid {p['accent']}; background:{p['soft']}; }}
+    QPushButton#filterChip {{ min-height:0; padding:4px 9px; border:1px solid {p['border']}; border-radius:12px; background:{p['soft']}; color:{p['onsoft']}; }}
     QPushButton#loanTab {{ background:transparent; border:0; border-bottom:2px solid transparent; border-radius:0; padding:8px 19px 12px; color:{p['muted']}; font-size:13px; font-weight:500; min-height:24px; max-height:24px; }}
     QPushButton#loanTab:checked {{ background:transparent; border-bottom-color:{p['accent']}; color:{p['accent']}; }}
     QPushButton#loanTab:hover:!checked {{ background:{p['soft']}; color:{p['onsoft']}; }}

@@ -23,8 +23,9 @@ STATUS_COLORS = {
 def cover_pixmap(book, size, theme):
     """Preserve original aspect ratio; generate a designed cover only if absent."""
     path = book.get('cover') or ''
+    local = bool(path and path != 'default' and not str(path).startswith(('http://', 'https://')))
     try:
-        stat = Path(path).stat() if path and path != 'default' else None
+        stat = Path(path).stat() if local else None
     except OSError:
         stat = None
     fingerprint = (path, stat.st_mtime_ns if stat else None, stat.st_size if stat else None,
@@ -36,7 +37,7 @@ def cover_pixmap(book, size, theme):
     target = QPixmap(size)
     target.fill(Qt.transparent)
     image = None
-    if path and path != 'default' and not str(path).startswith(('http://', 'https://')) and Path(path).is_file():
+    if local and stat is not None and Path(path).is_file():
         reader = QImageReader(str(path))
         reader.setAutoTransform(True)
         original = reader.size()

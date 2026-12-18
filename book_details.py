@@ -7,7 +7,7 @@ from collection_features import ownership_of, loan_of, LOAN_STATES, overdue
 from collection_management_ui import ownership_caption, date_caption
 from modern_ui import tx, text, label, button, combo, set_combo, themed_scroll, divider, dialog_footer, confirm_delete, with_icon, exec_action_menu
 from book_card import cover_pixmap
-from library_features import rating_of
+from library_features import rating_of, series_books, tags_of
 from rating_stars import StarRating
 from reading_ui import ReadingEditor
 
@@ -84,6 +84,7 @@ class BookDetails(QDialog):
         super().__init__(parent)
         self.app = parent
         self.book = book
+        self.next_book = None
         self.setWindowTitle(tx('Kitap detayları', 'Book details'))
         self.resize(740, 650)
         layout = QVBoxLayout(self)
@@ -183,6 +184,19 @@ class BookDetails(QDialog):
         for key, name in [('publisher', tx('Yayınevi', 'Publisher')), ('isbn', 'ISBN')]:
             if book.get(key):
                 body.addWidget(label(f'{name}: {book[key]}', 'muted', True))
+        if book.get('series'):
+            number = book.get('series_number')
+            body.addWidget(label(tx('Seri: ', 'Series: ') + str(book['series']) + (f' · #{number}' if number else ''), 'section', True))
+            related = series_books(parent.db.get_books_for_display(), book)
+            for other in related:
+                if other['id'] == book['id']:
+                    continue
+                n = other.get('series_number')
+                link = button((f'{n}. ' if n else '') + str(other.get('title', '')), lambda checked=False, b=other: self.browse_to(b), 'detailAuthor')
+                link.setAutoDefault(False)
+                body.addWidget(link)
+        if tags_of(book):
+            body.addWidget(label(tx('Etiketler: ', 'Tags: ') + ' · '.join(tags_of(book)), 'muted', True))
         self.summary = QPlainTextEdit(str(book.get('summary') or ''))
         self.review = QPlainTextEdit(str(book.get('review') or ''))
         for name, placeholder, widget in [
@@ -209,9 +223,21 @@ class BookDetails(QDialog):
         delete = button(tx('Sil', 'Delete'), lambda: parent.delete_book(book, self) if self.can_leave() else None, 'detailDelete')
         delete.setAutoDefault(False)
         foot.addWidget(delete)
+        from refinement_tools import adjacent_book
+        for delta, caption in ((-1, tx('‹ Önceki', '‹ Previous')), (1, tx('Sonraki ›', 'Next ›'))):
+            target = adjacent_book(getattr(parent, 'results', []), book['id'], delta)
+            nav = button(caption, lambda checked=False, target=target: self.browse_to(target), 'quiet')
+            nav.setAutoDefault(False)
+            nav.setEnabled(target is not None)
+            foot.addWidget(nav)
         foot.addLayout(dialog_footer(tx('Kapat', 'Close'), self.reject, text('save'), self.save))
         layout.addLayout(foot)
         self.initial = self.payload()
+
+    def browse_to(self, target):
+        if target is not None and self.can_leave():
+            self.next_book = target
+            self.accept()
 
     def payload(self):
         return {'reading_status': self.status.currentData(), 'rating': self.rating.value(), 'summary': self.summary.toPlainText(), 'review': self.review.toPlainText(), 'notes': deepcopy(self.notes.entries), 'quotes': deepcopy(self.quotes.entries), 'reading_update': self.reading_editor.payload()}
