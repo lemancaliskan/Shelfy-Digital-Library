@@ -1,11 +1,19 @@
 """Book creation and editing dialog."""
 from pathlib import Path
+import tempfile
+import uuid
+from data_manager import download_cover_file
 from PySide6.QtCore import QSize, QTemporaryDir
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QGridLayout, QFormLayout,
-    QApplication, QLabel, QLineEdit, QComboBox, QFileDialog, QScrollArea, QWidget, QFrame, QSizePolicy)
+    QApplication, QLabel, QLineEdit, QComboBox, QFileDialog, QScrollArea, QWidget, QFrame, QSizePolicy, QSpinBox)
 from modern_ui import tx, text, label, button, combo, set_combo, themed_scroll, divider, dialog_footer, localized_notice
 from book_card import cover_pixmap
-from library_features import valid_isbn, duplicates
+from library_features import valid_isbn, duplicates, tags_of, rating_of
+from reading_features import FORMATS, MAX_PAGES, reading_of, current_session
+from reading_ui import format_caption
+from rating_stars import StarRating
+from date_input import DateInput
+from collection_features import LOAN_STATES, loan_of
 from collection_features import ownership_of
 from collection_management_ui import ownership_options
 from modern_ui import confirm_delete
@@ -18,6 +26,7 @@ class BookDialog(QDialog):
         self.book = book or {}
         self.add_another = False
         self.cover_temp = None
+        self.downloading = False
         self.setAcceptDrops(True)
         self.setWindowTitle(text('edit_book' if book else 'add_new_book'))
         self.resize(680, 630)
@@ -107,7 +116,56 @@ class BookDialog(QDialog):
         form.addRow(text('reading_status').capitalize(), self.status)
         form.addRow(text('stock_status').capitalize(), self.stock)
         status_l.addLayout(form)
+        self.loan_person = QLineEdit(loan_of(self.book)['person'])
+        self.loan_date = DateInput(loan_of(self.book)['date'], parent.theme)
+        self.loan_due = DateInput(loan_of(self.book)['due_date'], parent.theme, allow_future=True)
+        self.loan_panel = QWidget(status_panel)
+        loan_form = QFormLayout(self.loan_panel)
+        loan_form.setContentsMargins(0, 0, 0, 0)
+        loan_form.addRow(tx('Kişi', 'Person'), self.loan_person)
+        loan_form.addRow(tx('Ödünç tarihi', 'Loan date'), self.loan_date)
+        loan_form.addRow(tx('İade tarihi', 'Due date'), self.loan_due)
+        status_l.addWidget(self.loan_panel)
+        self.stock.currentIndexChanged.connect(lambda: self.loan_panel.setVisible(self.stock.currentData() in LOAN_STATES))
+        self.loan_panel.setVisible(initial_stock in LOAN_STATES)
         body.addWidget(status_panel)
+        optional = QFrame()
+        optional.setObjectName('formSection')
+        optional_l = QVBoxLayout(optional)
+        optional_l.setContentsMargins(14, 12, 14, 14)
+        toggle = button(tx('Ek bilgiler', 'Additional information'), role='quiet')
+        toggle.setCheckable(True)
+        toggle.setAutoDefault(False)
+        optional_l.addWidget(toggle)
+        self.optional_panel = QWidget(optional)
+        extra = QFormLayout(self.optional_panel)
+        extra.setContentsMargins(0, 0, 0, 0)
+        self.series = combo([('', '')] + [(x, x) for x in parent.values('series')], True)
+        self.series.setCurrentText(str(self.book.get('series') or ''))
+        self.series_number = QSpinBox()
+        self.series_number.setRange(0, 10000)
+        self.series_number.setSpecialValueText(tx('Belirtilmedi', 'Not specified'))
+        self.series_number.setValue(int(self.book.get('series_number') or 0))
+        self.tags = QLineEdit(', '.join(tags_of(self.book)))
+        self.tags.setPlaceholderText(tx('Virgülle ayır', 'Separate with commas'))
+        self.format = combo([(format_caption(x), x) for x in FORMATS])
+        reading = reading_of(self.book)
+        set_combo(self.format, reading['format'])
+        self.pages = QSpinBox()
+        self.pages.setRange(0, MAX_PAGES)
+        self.pages.setSpecialValueText(tx('Bilinmiyor', 'Unknown'))
+        self.pages.setValue(reading['total_pages'])
+        self.rating = StarRating(rating_of(self.book), parent.theme, self.optional_panel)
+        for title, widget in [(tx('Seri', 'Series'), self.series), (tx('Seri sırası', 'Series number'), self.series_number),
+                              (tx('Etiketler', 'Tags'), self.tags), (tx('Format', 'Format'), self.format),
+                              (tx('Toplam sayfa', 'Total pages'), self.pages), (tx('Puanım', 'My rating'), self.rating)]:
+            extra.addRow(title, widget)
+        optional_l.addWidget(self.optional_panel)
+        expanded = bool(self.book.get('series') or tags_of(self.book))
+        toggle.setChecked(expanded)
+        self.optional_panel.setVisible(expanded)
+        toggle.toggled.connect(self.optional_panel.setVisible)
+        body.addWidget(optional)
         cover_panel = QFrame()
         cover_panel.setObjectName('formSection')
         cover_l = QVBoxLayout(cover_panel)
@@ -147,6 +205,20 @@ class BookDialog(QDialog):
             footer.insertWidget(0, button(tx('Kaydet ve yeni ekle', 'Save and add another'), self.save_another))
         root.addLayout(footer)
         self.fields['title'].setFocus()
+        self.initial = self.draft()
+
+    def draft(self):
+        return (tuple(w.currentText() if isinstance(w, QComboBox) else w.text() for w in self.fields.values()),
+                self.status.currentData(), self.stock.currentData(), self.cover.text(), self.series.currentText(),
+                self.series_number.value(), self.tags.text(), self.format.currentData(), self.pages.value(), self.rating.value(),
+                self.loan_person.text(), self.loan_date.date_text(), self.loan_due.date_text())
+
+    def reject(self):
+        if self.downloading:
+            return
+        if self.draft() == self.initial or confirm_delete(self, tx('Kaydedilmemiş değişiklikler', 'Unsaved changes'),
+                tx('Değişiklikleri kaydetmeden çıkılsın mı?', 'Leave without saving changes?'), tx('Vazgeç', 'Discard changes')):
+            super().reject()
 
     def done(self, result):
         super().done(result)
@@ -194,7 +266,7 @@ class BookDialog(QDialog):
     def save_another(self):
         self.add_another = True
         self.save()
-        if not self.result():
+        if not self.result() and not self.downloading:
             self.add_another = False
 
     def update_preview(self):
@@ -227,6 +299,13 @@ class BookDialog(QDialog):
             reading_status=self.status.currentData(),
             cover=self.cover.text().strip() or 'default'
         )
+        d.update(series=self.series.currentText().strip(), series_number=self.series_number.value(),
+                 tags=self.tags.text().split(','), rating=self.rating.value())
+        if d['ownership'] in LOAN_STATES:
+            d['loan'] = {'person': self.loan_person.text().strip(), 'date': self.loan_date.date_text(), 'due_date': self.loan_due.date_text()}
+        reading = reading_of(self.book)
+        if reading['format'] != self.format.currentData() or reading['total_pages'] != self.pages.value():
+            d['reading_update'] = {'format': self.format.currentData(), 'total_pages': self.pages.value()}
         if d['cover'] != 'default' and not d['cover'].startswith(('https://', 'http://')) and not Path(d['cover']).is_file():
             localized_notice(self, text('warning'), tx('Kapak dosyası bulunamadı.', 'Cover file not found.'))
             return
@@ -234,6 +313,34 @@ class BookDialog(QDialog):
             return
         matches = duplicates(self.parent_app.db.get_all_books(), d, self.book.get('id'))
         if matches and not confirm_delete(self, tx('Benzer kitap', 'Possible duplicate'), tx('Aynı ISBN veya kitap adı ve yazar mevcut. Yine de kaydedilsin mi?', 'A matching ISBN or title and author exists. Save anyway?'), tx('Yine de kaydet', 'Save anyway')):
+            return
+        if d['cover'].startswith(('https://', 'http://')):
+            if self.parent_app.jobs.busy:
+                self.add_another = False
+                localized_notice(self, text('warning'), tx('Yerel işlem devam ediyor. Tekrar dene.', 'A local operation is running. Try again.'))
+                return
+            temp = tempfile.TemporaryDirectory(prefix='shelfy-cover-')
+            url = d['cover']
+            self.downloading = True
+            self.setEnabled(False)
+            self.parent_app.statusBar().showMessage(tx('Kapak indiriliyor…', 'Downloading cover…'))
+            def finished(path, error):
+                self.downloading = False
+                self.setEnabled(True)
+                try:
+                    if error:
+                        self.add_another = False
+                        localized_notice(self, text('error'), str(error))
+                    else:
+                        d['cover'] = path
+                        if self.parent_app.save_book(d, self.book.get('id')):
+                            self.accept()
+                        else:
+                            self.add_another = False
+                finally:
+                    temp.cleanup()
+                    self.parent_app.statusBar().clearMessage()
+            self.parent_app.jobs.start(lambda: download_cover_file(url, temp.name, uuid.uuid4().hex), finished)
             return
         if self.parent_app.save_book(d, self.book.get('id')):
             self.accept()

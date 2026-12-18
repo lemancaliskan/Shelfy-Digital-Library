@@ -10,7 +10,7 @@ import tempfile
 from pathlib import Path
 from reading_features import apply_reading, reading_of
 from collection_features import LOAN_STATES, ownership_of, ownership_changes, loan_of, overdue, preview_catalog
-from library_features import APP_VERSION, SCHEMA_VERSION, canonical, isbn_key, rating_of, smart_matches, validate_rules
+from library_features import APP_VERSION, SCHEMA_VERSION, canonical, isbn_key, rating_of, smart_matches, validate_rules, metadata_changes, tags_of, search_key, journal_entries
 
 
 def normalize(value):
@@ -27,8 +27,8 @@ def filter_books(books, *, scope=("all", ""), query="", filters=None, sort_by="s
     """Filter and sort display records without modifying the source records."""
     filters = filters or {}
     kind, name = scope
-    query = canonical(query.strip())
-    searchable = ("title", "author", "isbn", "publisher", "category", "subcategory", "language", "summary", "review")
+    query = search_key(query.strip())
+    searchable = ("title", "author", "isbn", "publisher", "category", "subcategory", "language", "summary", "review", "series")
 
     def matches(book):
         status = book.get("reading_status", "unread")
@@ -51,8 +51,10 @@ def filter_books(books, *, scope=("all", ""), query="", filters=None, sort_by="s
         if kind == "list" and name not in book.get("lists", []):
             return False
         if query:
-            haystack = " ".join(canonical(book.get(field)) for field in searchable)
-            haystack += " " + canonical(loan_of(book)["person"]) + " " + isbn_key(book.get('isbn')).lower()
+            haystack = " ".join(search_key(book.get(field)) for field in searchable)
+            haystack += " " + search_key(loan_of(book)["person"]) + " " + isbn_key(book.get('isbn')).lower()
+            haystack += " " + " ".join(search_key(x) for x in tags_of(book))
+            haystack += " " + " ".join(search_key(entry.get('text')) for _, _, entry in journal_entries(book))
             if not all(term in haystack for term in query.split()):
                 return False
         for field in ("category", "subcategory", "language"):
@@ -61,6 +63,8 @@ def filter_books(books, *, scope=("all", ""), query="", filters=None, sort_by="s
         if filters.get("stock") and state != {"available": "owned", "borrowed": "loaned_out"}.get(filters["stock"], filters["stock"]):
             return False
         if filters.get("status") and status != filters["status"]:
+            return False
+        if filters.get('tag') and not any(canonical(t) == canonical(filters['tag']) for t in tags_of(book)):
             return False
         if filters.get('author') and book.get('author') != filters['author']:
             return False
@@ -184,7 +188,7 @@ class JSONManager:
             if os.path.exists(self.db_path) and not restoring:
                 previous = self._load_data()
                 if previous.get('schema_version', 1) < SCHEMA_VERSION:
-                    migration_backup = self.db_path + {1: '.pre-3.2.bak', 2: '.pre-3.3.bak', 3: '.pre-3.4.bak'}[previous.get('schema_version', 1)]
+                    migration_backup = self.db_path + {1: '.pre-3.2.bak', 2: '.pre-3.3.bak', 3: '.pre-3.4.bak', 4: '.pre-3.6.bak'}[previous.get('schema_version', 1)]
                     if not os.path.exists(migration_backup):
                         shutil.copy2(self.db_path, migration_backup)
                 shutil.copy2(self.db_path, self.db_path + '.bak')
@@ -212,6 +216,9 @@ class JSONManager:
     def add_book(self, title, author, isbn, year, publisher, category, subcategory, language, owned, reading_status,
                  cover_path=None, **details):
         data = self._load_data()
+        metadata = metadata_changes(details)
+        if details.get('collection') and details['collection'] not in data['custom_lists']:
+            raise ValueError('Unknown collection.')
         book_id = str(uuid.uuid4())
         final_cover_path = "default"
 
@@ -240,6 +247,9 @@ class JSONManager:
             "lists": []
         }
 
+        new_book.update(metadata)
+        if details.get('collection'):
+            new_book['lists'].append(details['collection'])
         new_book.update(ownership_changes(new_book, {'ownership': details.get('ownership', ownership_of(new_book)), 'loan': details.get('loan', {})}))
         for key in ('rating', 'summary', 'review', 'notes', 'quotes'):
             if key in details:
@@ -293,6 +303,73 @@ class JSONManager:
                     data['custom_lists'].append(name)
             data['books'].insert(max(0, min(item['index'], len(data['books']))), book)
         data['deleted_batches'].pop()
+        self._save_data(data)
+        return True
+
+    def get_deleted_books(self):
+        return [item['book'] for batch in reversed(self._load_data()['deleted_batches']) for item in batch]
+
+    def restore_deleted(self, book_ids):
+        data = self._load_data()
+        ids = set(book_ids)
+        changed = False
+        # Reverse chronological order preserves original insertion positions.
+        for batch in reversed(data['deleted_batches']):
+            still_missing = 0
+            for item in sorted(batch, key=lambda x: x['index']):
+                book = item['book']
+                if book['id'] not in ids:
+                    still_missing += 1
+                    continue
+                for name in book.get('lists', []):
+                    if name != 'Favorilerim' and name not in data['custom_lists']:
+                        data['custom_lists'].append(name)
+                data['books'].insert(max(0, min(item['index'] - still_missing, len(data['books']))), book)
+                changed = True
+            batch[:] = [item for item in batch if item['book']['id'] not in ids]
+        if changed:
+            data['deleted_batches'] = [batch for batch in data['deleted_batches'] if batch]
+            self._save_data(data)
+        return changed
+
+    def forget_deleted(self, book_ids):
+        # Remove recovery entries only; existing backups and cover files are untouched.
+        data = self._load_data()
+        ids = set(book_ids)
+        before = sum(len(b) for b in data['deleted_batches'])
+        batches = [[item for item in batch if item['book']['id'] not in ids] for batch in data['deleted_batches']]
+        if sum(map(len, batches)) == before:
+            return False
+        data['deleted_batches'] = [b for b in batches if b]
+        self._save_data(data)
+        return True
+
+    def rename_collection(self, old_name, new_name):
+        data = self._load_data()
+        new_name = new_name.strip()
+        if old_name not in data['custom_lists']:
+            return False
+        if not new_name or canonical(new_name) in {'favorilerim', 'favorites', 'all', 'all_list', 'favoriler', 'tümü', 'tüm kitaplar', 'all books'} or any(canonical(x) == canonical(new_name) for x in data['custom_lists'] if x != old_name) or any(canonical(x['name']) == canonical(new_name) for x in data['smart_collections']):
+            raise ValueError('Collection name is empty or already in use.')
+        if old_name == new_name:
+            return False
+        data['custom_lists'] = [new_name if x == old_name else x for x in data['custom_lists']]
+        for book in data['books'] + [item['book'] for batch in data['deleted_batches'] for item in batch]:
+            if 'lists' in book:
+                book['lists'] = list(dict.fromkeys(new_name if x == old_name else x for x in book['lists']))
+        self._save_data(data)
+        return True
+
+    def move_collection(self, name, delta):
+        data = self._load_data()
+        names = data['custom_lists']
+        if name not in names or delta not in (-1, 1):
+            return False
+        index = names.index(name)
+        target = index + delta
+        if not 0 <= target < len(names):
+            return False
+        names[index], names[target] = names[target], names[index]
         self._save_data(data)
         return True
 
@@ -352,6 +429,7 @@ class JSONManager:
         for i, book in enumerate(data['books']):
             if book['id'] == book_id:
                 updated_data = dict(updated_data)
+                updated_data.update(metadata_changes(updated_data))
                 updated_data.update(ownership_changes(book, updated_data))
                 reading_changes = apply_reading(book, updated_data)
                 updated_data.pop('reading_update', None)
@@ -416,40 +494,7 @@ class JSONManager:
         self._save_data(data)
 
     def _download_cover(self, url, book_id):
-        from urllib.request import urlopen, Request
-        from PySide6.QtGui import QImageReader
-        # TLS validation stays enabled; only user-triggered image downloads.
-        fd, tmp = tempfile.mkstemp(dir=self.covers_folder, suffix='.tmp')
-        try:
-            with os.fdopen(fd, 'wb') as f:
-                with urlopen(Request(url, headers={'User-Agent': f'Shelfy/{APP_VERSION}'}), timeout=10) as response:
-                    if not response.geturl().startswith(('http://', 'https://')):
-                        raise ValueError('Unsupported cover URL.')
-                    size = 0
-                    while True:
-                        chunk = response.read(65536)
-                        if not chunk:
-                            break
-                        size += len(chunk)
-                        if size > 12 * 1024 * 1024:
-                            raise ValueError('Cover image exceeds 12 MB.')
-                        f.write(chunk)
-            reader = QImageReader(tmp)
-            reader.setDecideFormatFromContent(True)
-            dimensions = reader.size()
-            if not dimensions.isValid() or dimensions.width() * dimensions.height() > 30_000_000:
-                raise ValueError('Invalid or oversized cover image.')
-            fmt = bytes(reader.format()).lower()
-            ext = {b'jpeg': '.jpg', b'jpg': '.jpg', b'png': '.png', b'webp': '.webp', b'bmp': '.bmp'}.get(fmt)
-            if not ext or reader.read().isNull():
-                raise ValueError('Unsupported or damaged cover image.')
-            del reader
-            dest = os.path.join(self.covers_folder, f'{book_id}-{uuid.uuid4().hex[:8]}{ext}')
-            os.replace(tmp, dest)
-            return os.path.relpath(dest, self.base_dir)
-        finally:
-            if os.path.exists(tmp):
-                os.remove(tmp)
+        return os.path.relpath(download_cover_file(url, self.covers_folder, book_id), self.base_dir)
 
     def get_reading_goals(self):
         return self._load_data()['reading_goals']
@@ -482,3 +527,41 @@ class JSONManager:
     def get_all_books(self):
         data = self._load_data()
         return data.get("books", [])
+
+
+def download_cover_file(url, folder, book_id):
+    from urllib.request import urlopen, Request
+    from PySide6.QtGui import QImageReader
+    # TLS validation stays enabled; only user-triggered image downloads.
+    fd, tmp = tempfile.mkstemp(dir=folder, suffix='.tmp')
+    try:
+        with os.fdopen(fd, 'wb') as f:
+            with urlopen(Request(url, headers={'User-Agent': f'Shelfy/{APP_VERSION}'}), timeout=10) as response:
+                if not response.geturl().startswith(('http://', 'https://')):
+                    raise ValueError('Unsupported cover URL.')
+                size = 0
+                while True:
+                    chunk = response.read(65536)
+                    if not chunk:
+                        break
+                    size += len(chunk)
+                    if size > 12 * 1024 * 1024:
+                        raise ValueError('Cover image exceeds 12 MB.')
+                    f.write(chunk)
+        reader = QImageReader(tmp)
+        reader.setDecideFormatFromContent(True)
+        dimensions = reader.size()
+        if not dimensions.isValid() or dimensions.width() * dimensions.height() > 30_000_000:
+            raise ValueError('Invalid or oversized cover image.')
+        fmt = bytes(reader.format()).lower()
+        ext = {b'jpeg': '.jpg', b'jpg': '.jpg', b'png': '.png', b'webp': '.webp', b'bmp': '.bmp'}.get(fmt)
+        if not ext or reader.read().isNull():
+            raise ValueError('Unsupported or damaged cover image.')
+        del reader
+        dest = os.path.join(folder, f'{book_id}-{uuid.uuid4().hex[:8]}{ext}')
+        os.replace(tmp, dest)
+        return dest
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+

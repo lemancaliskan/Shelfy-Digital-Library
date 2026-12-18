@@ -172,3 +172,17 @@ def insights(books, year, month=None):
             ratings.append(rating)
     return dict(completed=completed, pages=pages, average_rating=sum(ratings)/len(ratings) if ratings else None,
                 monthly=monthly, categories=categories.most_common(5), authors=authors.most_common(5))
+
+
+def all_time_insights(books):
+    completed = undated = pages = 0
+    for book in books:
+        sessions = reading_of(book)['sessions']
+        finished = [s for s in sessions if s.get('completed')]
+        completed += len(finished)
+        undated += sum(not s.get('finished_on') for s in finished)
+        if book.get('reading_status') == 'read' and (not sessions or not sessions[-1].get('completed')):
+            completed += 1
+            undated += 1
+        pages += sum(e['delta'] for s in sessions for e in s.get('page_log', []))
+    return dict(completed=completed, undated=undated, pages=pages)

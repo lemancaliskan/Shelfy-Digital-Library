@@ -33,7 +33,7 @@ def filter_fields():
             ('language', tx('Dil', 'Language')), ('stock', tx('Sahiplik', 'Ownership')),
             ('status', tx('Okuma durumu', 'Reading status')), ('author', tx('Yazar', 'Author')),
             ('format', tx('Format', 'Format')), ('rating', tx('Puan', 'Rating')),
-            ('pages', tx('Sayfa sayısı', 'Page count')), ('loan_due', tx('İade durumu', 'Loan due'))]
+            ('pages', tx('Sayfa sayısı', 'Page count')), ('loan_due', tx('İade durumu', 'Loan due')), ('tag', tx('Etiket', 'Tag'))]
 
 
 def filter_options(key):

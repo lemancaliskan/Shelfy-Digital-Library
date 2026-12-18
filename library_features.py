@@ -2,13 +2,66 @@
 import re
 import unicodedata
 
-APP_VERSION = '3.5.8'
-SCHEMA_VERSION = 4
+APP_VERSION = '3.6.1'
+SCHEMA_VERSION = 5
 
 
 def canonical(value):
     value = unicodedata.normalize('NFKC', str(value or '')).casefold().replace('ı', 'i').replace('i\u0307', 'i')
     return ' '.join(value.split())
+
+
+def search_key(value):
+    return ''.join(c for c in unicodedata.normalize('NFKD', canonical(value)) if not unicodedata.combining(c))
+
+
+def tags_of(book):
+    raw = book.get('tags', [])
+    if not isinstance(raw, list):
+        return []
+    return [x for x in raw if isinstance(x, str) and x.strip()]
+
+
+def metadata_changes(details):
+    result = {}
+    if 'series' in details:
+        if not isinstance(details['series'], str):
+            raise ValueError('Invalid series name.')
+        result['series'] = details['series'].strip()
+    if 'series_number' in details:
+        number = details['series_number']
+        if type(number) is not int or not 0 <= number <= 10000:
+            raise ValueError('Invalid series number.')
+        result['series_number'] = number
+    if 'tags' in details:
+        if not isinstance(details['tags'], list) or any(not isinstance(x, str) for x in details['tags']):
+            raise ValueError('Invalid tags.')
+        seen = set()
+        result['tags'] = []
+        for item in details['tags']:
+            key = canonical(item)
+            if key and key not in seen:
+                result['tags'].append(item.strip())
+                seen.add(key)
+    return result
+
+
+def journal_entries(book):
+    for kind in ('notes', 'quotes'):
+        raw = book.get(kind, [])
+        for index, entry in enumerate(raw if isinstance(raw, list) else [raw] if raw else []):
+            yield kind, index, entry if isinstance(entry, dict) else {'text': str(entry)}
+
+
+def series_books(books, book):
+    key = canonical(book.get('series'))
+    if not key:
+        return []
+    def order(b):
+        raw = b.get('series_number', 0)
+        number = raw if type(raw) is int and raw > 0 else 0
+        return not bool(number), number, canonical(b.get('title'))
+    return sorted((b for b in books if canonical(b.get('series')) == key), key=order)
 
 
 def isbn_key(value):
@@ -51,7 +104,20 @@ def smart_matches(book, rules):
         elif field == 'favorite':
             if bool(book.get('is_favorite') or 'Favorilerim' in book.get('lists', [])) != expected:
                 return False
-        elif field in ('category', 'subcategory', 'author', 'language', 'reading_status'):
+        elif field == 'tag':
+            if not any(canonical(x) == canonical(expected) for x in tags_of(book)):
+                return False
+        elif field in ('format', 'pages', 'ownership', 'rating', 'loan_due'):
+            from reading_features import reading_of
+            from collection_features import ownership_of, overdue
+            reading = reading_of(book)
+            pages = reading['total_pages']
+            actual = {'format': reading['format'], 'ownership': ownership_of(book), 'rating': rating_of(book),
+                      'pages': 'unknown' if not pages else 'short' if pages <= 200 else 'medium' if pages <= 400 else 'long',
+                      'loan_due': 'overdue' if overdue(book) else ''}[field]
+            if actual != expected:
+                return False
+        elif field in ('category', 'subcategory', 'author', 'language', 'reading_status', 'series'):
             default = 'unread' if field == 'reading_status' else ''
             if canonical(book.get(field, default)) != canonical(expected):
                 return False
@@ -70,7 +136,17 @@ def validate_rules(rules):
             valid = type(value) is bool
         elif key == 'reading_status':
             valid = value in ('read', 'unread', 'in_progress')
+        elif key == 'rating':
+            valid = type(value) is int and 0 <= value <= 5
+        elif key == 'format':
+            valid = value in ('unspecified', 'print', 'ebook', 'audio')
+        elif key == 'ownership':
+            valid = value in ('owned', 'wishlist', 'borrowed_in', 'loaned_out', 'not_owned')
+        elif key == 'pages':
+            valid = value in ('unknown', 'short', 'medium', 'long')
+        elif key == 'loan_due':
+            valid = value == 'overdue'
         else:
-            valid = key in ('category', 'subcategory', 'author', 'language') and isinstance(value, str) and bool(value.strip())
+            valid = key in ('category', 'subcategory', 'author', 'language', 'series', 'tag') and isinstance(value, str) and bool(value.strip())
         if not valid:
             raise ValueError('Invalid smart collection rule.')

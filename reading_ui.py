@@ -5,7 +5,7 @@ from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout,
     QSpinBox, QProgressBar, QListWidget, QScrollArea, QAbstractSpinBox, QGridLayout)
 from modern_ui import tx, label, button, combo, set_combo, divider, themed_scroll
-from reading_features import FORMATS, MAX_PAGES, reading_of, current_session, insights
+from reading_features import FORMATS, MAX_PAGES, reading_of, current_session, insights, all_time_insights
 from theme import PALETTES
 from date_input import DateInput
 
@@ -158,9 +158,10 @@ class MonthlyChart(QWidget):
         painter.setRenderHint(QPainter.Antialiasing)
         palette = PALETTES[self.theme]
         width = (self.width() - 24) / 12
-        height = self.height() - 44
+        height = max(1, self.height() - 66)
+        baseline = self.height() - 34
         painter.setPen(QColor(palette['border']))
-        painter.drawLine(12, height+10, self.width()-12, height+10)
+        painter.drawLine(12, baseline, self.width()-12, baseline)
         if not any(self.values):
             painter.setPen(QColor(palette['muted']))
             painter.drawText(QRectF(12, 0, self.width()-24, height), Qt.AlignCenter,
@@ -173,11 +174,11 @@ class MonthlyChart(QWidget):
             painter.setPen(Qt.NoPen)
             painter.setBrush(QColor(palette['accent']))
             if value:
-                painter.drawRoundedRect(QRectF(x+width*.25, height+10-h, width*.5, h), 3, 3)
+                painter.drawRoundedRect(QRectF(x+width*.25, baseline-h, width*.5, h), 3, 3)
             painter.setPen(QColor(palette['muted']))
-            painter.drawText(QRectF(x, height+14, width, 22), Qt.AlignCenter, months[i])
+            painter.drawText(QRectF(x, baseline+4, width, 22), Qt.AlignCenter, months[i])
             if value:
-                painter.drawText(QRectF(x, max(0, height-h-8), width, 16), Qt.AlignCenter, str(value))
+                painter.drawText(QRectF(x, max(0, baseline-h-21), width, 16), Qt.AlignCenter, str(value))
         painter.end()
 
 
@@ -233,6 +234,8 @@ class ReadingInsights(QWidget):
             col.addWidget(value)
             metrics.addLayout(col, 1)
         layout.addLayout(metrics)
+        self.all_time = label('', 'muted', True)
+        layout.addWidget(self.all_time)
         layout.addWidget(divider())
         layout.addWidget(self.localized_label('Yıllık okuma dağılımı', 'Reading activity by month', 'section'))
         self.chart = MonthlyChart(parent.theme)
@@ -317,7 +320,11 @@ class ReadingInsights(QWidget):
             self.refresh()
 
     def refresh(self, *_):
-        stats = insights(self.app.db.get_all_books(), self.year.value(), self.month.currentData())
+        books = self.app.db.get_all_books()
+        stats = insights(books, self.year.value(), self.month.currentData())
+        lifetime = all_time_insights(books)
+        self.all_time.setText(tx(f'Tüm zamanlar: {lifetime["completed"]} tamamlanan okuma · {lifetime["undated"]} tarihi bilinmeyen',
+                                 f'All time: {lifetime["completed"]} completed readings · {lifetime["undated"]} undated'))
         for widget, value in zip(self.metrics, (stats['completed'], stats['pages'], f"{stats['average_rating']:.1f}/5" if stats['average_rating'] is not None else '—')):
             widget.setText(str(value))
         self.chart.values = stats['monthly']
