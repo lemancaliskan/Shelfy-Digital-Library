@@ -4,18 +4,18 @@ import os
 import uuid
 from collections import Counter
 from pathlib import Path
-from PySide6.QtCore import Qt, QSettings, QSize, QTimer, QLockFile
+from PySide6.QtCore import Qt, QSettings, QSize, QTimer, QLockFile, QLocale
 from PySide6.QtGui import QIcon, QShortcut, QKeySequence
 from PySide6.QtWidgets import QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLineEdit, QScrollArea, QLabel, QTableWidgetItem, QStackedWidget, QDialog, QCheckBox, QMenu, QToolTip, QFileDialog, QSpinBox, QInputDialog, QStatusBar
 from data_manager import JSONManager, filter_books, is_favorite, normalize, get_base_path
 from theme import ROOT, stylesheet, apply_palette
-from modern_ui import tx, text, label, button, combo, set_combo, ui_icon, with_icon, themed_scroll, divider, dialog_footer, confirm_delete, localized_notice, exec_action_menu
+from modern_ui import txf, tx, text, label, button, combo, set_combo, ui_icon, with_icon, themed_scroll, divider, dialog_footer, confirm_delete, localized_notice, exec_action_menu
 from book_card import BookCard, cover_pixmap, GRID_GAP, card_rows
 from reading_ui import ReadingInsights, CARD_SIZES, CARD_MODES
 from reading_features import progress_of, resets_progress
 from book_dialog import BookDialog
 from library_view import build_sidebar, build_main_area, loan_tabs
-from translations import set_language, get_language
+from translations import set_language, get_language, LANGUAGE_CODES, format_book_count, locale_name
 
 from library_features import APP_VERSION, canonical
 from book_details import BookDetails
@@ -59,7 +59,10 @@ class App(QMainWindow):
         if self.default_sort not in SORT_KEYS:
             self.default_sort = 'sort_newest'
         lang = self.settings.value('language', 'TR')
-        set_language(lang if lang in ('TR', 'EN') else 'TR')
+        set_language(lang)
+        from text_context_menu import install_text_context_menus
+        install_text_context_menus(QApplication.instance())
+        QLocale.setDefault(QLocale(locale_name()))
         self.view = self.settings.value('view', 'grid') if self.remember_view else 'grid'
         self.view = self.view if self.view in ('grid', 'table', 'shelf') else 'grid'
         self.start_page = self.settings.value('start_page','library')
@@ -237,7 +240,7 @@ class App(QMainWindow):
         self.filter_toggle.setIcon(self._tiny_toggle_icon(self.filters_expanded))
         self.filter_toggle.setIconSize(QSize(14, 14))
         self.filter_toggle.setAccessibleName(caption)
-        self.active_filter_label.setText(tx(f'{active} aktif filtre', f'{active} active filters') if active else '')
+        self.active_filter_label.setText(txf('{0} aktif filtre', '{0} active filters', active) if active else '')
         self.active_filter_label.setVisible(bool(active))
         self.clear_active.setVisible(bool(active))
         signature = (get_language(), tuple((k, self.filter_widgets[k].currentText()) for k, v in self.filters.items() if v))
@@ -437,11 +440,30 @@ class App(QMainWindow):
         set_combo(self.settings_page.theme, self.theme_preference)
         self.update_preferences_in_place()
 
-    def toggle_language(self):
-        set_language('EN' if get_language() == 'TR' else 'TR')
-        self.settings.setValue('language', get_language())
-        set_combo(self.settings_page.language, get_language())
+    def show_language_menu(self):
+        from language_menu import LanguageMenu
+        menu = LanguageMenu(self, self.lang_btn, self.theme)
+        try:
+            menu.open_at_anchor()
+            selected = menu.selected_code
+        finally:
+            menu.deleteLater()
+        if selected is not None:
+            self.change_language(selected)
+
+    def change_language(self, code):
+        if code not in LANGUAGE_CODES or code == get_language():
+            return
+        set_language(code)
+        QLocale.setDefault(QLocale(locale_name()))
+        self.settings.setValue('language', code)
+        self.settings.sync()
+        set_combo(self.settings_page.language, code)
         self.update_preferences_in_place()
+
+    def toggle_language(self):
+        # Compatibility for existing TR/EN callers; the visible button opens a menu.
+        self.change_language('EN' if get_language() == 'TR' else 'TR')
 
     def update_footer(self):
         self.footer_brand.setText(tx('Shelfy Dijital Kütüphane', 'Shelfy Digital Library'))
@@ -493,8 +515,8 @@ class App(QMainWindow):
             icon(self.theme_btn, 'sun' if self.theme == 'Dark' else 'moon')
             self.theme_btn.setAccessibleName(tx('Açık tema', 'Light theme') if self.theme == 'Dark' else tx('Koyu tema', 'Dark theme'))
             icon(self.lang_btn, 'language')
-            self.lang_btn.setText('EN' if get_language() == 'TR' else 'TR')
-            self.lang_btn.setAccessibleName(tx('English arayüz', 'Türkçe interface'))
+            self.lang_btn.setText(get_language())
+            self.lang_btn.setAccessibleName(tx('Dil seçimi', 'Language selector'))
             self.update_footer()
             self.insights_btn.setText(tx('Okuma istatistikleri', 'Reading insights'))
             icon(self.insights_btn, 'insights')
@@ -612,6 +634,7 @@ class App(QMainWindow):
         self.theme_preference = dialog.theme.currentData()
         self.theme = self.resolve_theme()
         set_language(dialog.language.currentData())
+        QLocale.setDefault(QLocale(locale_name()))
         self.animations = dialog.animations.isChecked()
         self.remember_view = dialog.remember.isChecked()
         self.start_page = dialog.start_page.currentData()
@@ -739,7 +762,7 @@ class App(QMainWindow):
             caption = self.metric_captions[k]
             if k == 'all' and get_language() == 'EN' and count == 1:
                 caption = 'book'
-            l.setText(f'{count} {caption}')
+            l.setText(format_book_count(count) if k == 'all' and get_language() not in ('TR', 'EN') else f'{count} {caption}')
             l.setAccessibleName(l.text())
             l.setChecked(self.scope == (k, ''))
             l.ensurePolished()
@@ -790,16 +813,14 @@ class App(QMainWindow):
         self.display_order = ordered
         self.shown = ordered[start: start+page_size]
         self.update_selection_panel()
-        self.count.setText(tx(f'{len(self.results)} kitap', f'{len(self.results)} books'))
-        self.page_info.setText(tx(
-            f'{start+1}–{start+len(self.shown)} / {n} kitap',
-            f'{start+1}–{start+len(self.shown)} / {n} books'
-        ) if n else '0')
+        self.count.setText(txf('{0} kitap', '{0} books', len(self.results)))
+        page_caption = txf('{0}–{1} / {2} kitap', '{0}–{1} / {2} books', start + 1, start + len(self.shown), n) if n else '0'
+        multiple_pages = n > page_size
+        self.page_info.setText(page_caption)
         self.prev.setEnabled(self.page > 0)
-        self.next.setEnabled(start+page_size < n)
-        self.prev.setVisible(n > page_size)
-        self.next.setVisible(n > page_size)
-        self.page_info.setVisible(n > page_size)
+        self.next.setEnabled(start + page_size < n)
+        for control in (self.page_info, self.prev, self.next):
+            control.setVisible(multiple_pages)
         if not n:
             self.shelf_view.render([])
             self.clear_cards()
@@ -944,6 +965,11 @@ class App(QMainWindow):
     def change_page(self, delta):
         self.page += delta
         self.refresh()
+        # The fixed header remains accessible at any scroll position.
+        # Explicit page navigation starts at the top in every library view.
+        active = self.stack.currentWidget()
+        if active in (self.scroll, self.table, self.shelf_view):
+            active.verticalScrollBar().setValue(0)
 
     def empty_action(self):
         if not self.total:
@@ -1102,12 +1128,17 @@ class App(QMainWindow):
     def update_selection_panel(self):
         self.bulk_panel.setVisible(self.selecting)
         count = len(self.selected_ids)
-        self.selection_label.setText(tx(f'{count} kitap seçildi', f'{count} selected'))
+        self.selection_label.setText(txf('{0} kitap seçildi', '{0} selected', count))
         self.bulk_edit_btn.setEnabled(bool(count))
         self.bulk_delete_btn.setEnabled(bool(count))
         self.select_page_btn.setEnabled(bool(self.shown))
         all_selected = bool(self.shown) and all(b['id'] in self.selected_ids for b in self.shown)
         self.select_page_btn.setText(tx('Sayfa seçimini kaldır', 'Deselect page') if all_selected else tx('Bu sayfayı seç', 'Select page'))
+        result_ids = {book['id'] for book in self.display_order}
+        self.select_all_btn.setEnabled(bool(result_ids))
+        self.select_all_btn.setText(tx('Tüm seçimleri kaldır', 'Deselect all')
+                                    if result_ids and result_ids <= self.selected_ids
+                                    else tx('Tümünü seç', 'Select all'))
 
     def set_selected(self, book_id, checked):
         if checked:
@@ -1126,6 +1157,24 @@ class App(QMainWindow):
             self.selected_ids.difference_update(ids)
         else:
             self.selected_ids.update(ids)
+        self.render()
+
+    def select_all(self):
+        if not self.selecting:
+            return
+        # Apply a pending search before selecting, never use stale results.
+        if self.search_timer.isActive():
+            self.search_timer.stop()
+            self.refresh()
+        ids = {book['id'] for book in self.display_order}
+        if not ids:
+            return
+        if ids <= self.selected_ids:
+            self.selected_ids.clear()
+        else:
+            # All pages in the current result set (or current shelf group).
+            # Replace the selection so hidden books cannot be added accidentally.
+            self.selected_ids = ids
         self.render()
 
     def finish_selection(self):
@@ -1149,7 +1198,7 @@ class App(QMainWindow):
 
     def bulk_delete(self):
         count = len(self.selected_ids)
-        if count and confirm_delete(self, text('delete_confirm'), tx(f'{count} kitap silinsin mi? Geri alabilirsin.', f'Delete {count} books? You can undo this.'), tx('Sil', 'Delete')):
+        if count and confirm_delete(self, text('delete_confirm'), txf('{0} kitap silinsin mi? Geri alabilirsin.', 'Delete {0} books? You can undo this.', count), tx('Sil', 'Delete')):
             if self.operation(lambda: self.db.delete_books(self.selected_ids)):
                 self.settings.remove('dismissed_deletion')
                 self.finish_selection()
@@ -1157,7 +1206,7 @@ class App(QMainWindow):
     def update_undo(self):
         count, token = self.db.last_deletion()
         dismissed = bool(count) and self.settings.value('dismissed_deletion', '') == token
-        self.undo_label.setText(tx(f'Son silme: {count} kitap', f'Last deletion: {count} book(s)'))
+        self.undo_label.setText(txf('Son silme: {0} kitap', 'Last deletion: {0} book(s)', count))
         self.undo_panel.setVisible(bool(count) and not dismissed)
         self.undo_reopen.setVisible(dismissed)
 
@@ -1289,7 +1338,7 @@ class App(QMainWindow):
         if kind not in ('list', 'smart'):
             return
         if not confirm_delete(self, tx('Koleksiyonu sil', 'Delete collection'),
-                tx(f'“{name}” koleksiyonu silinsin mi? Kitapların silinmeyecek.', f'Delete “{name}”? Your books will not be deleted.'),
+                txf('“{0}” koleksiyonu silinsin mi? Kitapların silinmeyecek.', 'Delete “{0}”? Your books will not be deleted.', name),
                 tx('Koleksiyonu sil', 'Delete collection')):
             return
         if self.operation(lambda: self.db.delete_smart_collection(name) if kind == 'smart' else (self.db.delete_custom_list(name), True)[1]):
@@ -1331,7 +1380,7 @@ class App(QMainWindow):
             return
         target, ok = QInputDialog.getItem(self, tx('Serileri birleştir', 'Merge series'), tx('Hedef seri', 'Target series'), choices, 0, False)
         if not ok or not confirm_delete(self, tx('Serileri birleştir', 'Merge series'),
-                tx(f'“{name}” serisi “{target}” ile birleşsin mi? Kitaplar ve sıra numaraları korunur. İki toplamdan büyük olan kullanılır.', f'Merge “{name}” into “{target}”? Books and numbers are preserved. The larger declared total is retained.'), tx('Birleştir', 'Merge')):
+                txf('“{0}” serisi “{1}” ile birleşsin mi? Kitaplar ve sıra numaraları korunur. İki toplamdan büyük olan kullanılır.', 'Merge “{0}” into “{1}”? Books and numbers are preserved. The larger declared total is retained.', name, target), tx('Birleştir', 'Merge')):
             return
         if self.operation(lambda: self.db.rename_series(name, target, merge=True)):
             if self.scope[0] == 'series' and canonical(self.scope[1]) == canonical(name):

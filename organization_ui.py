@@ -2,7 +2,7 @@
 from PySide6.QtCore import Qt, QSize
 from PySide6.QtWidgets import (QWidget, QFrame, QVBoxLayout, QHBoxLayout, QGridLayout,
     QScrollArea, QLineEdit, QMenu, QProgressBar, QSizePolicy, QDialog, QListWidget, QListWidgetItem)
-from modern_ui import tx, label, button, with_icon, ui_icon, themed_scroll, exec_action_menu, dialog_footer
+from modern_ui import txf, tx, label, button, with_icon, ui_icon, themed_scroll, exec_action_menu, dialog_footer
 from book_card import cover_pixmap
 from organization import collection_groups, series_groups, organization_match
 from refinement_widgets import CollectionDropButton
@@ -13,20 +13,20 @@ PAGE_SIZE = 24
 
 def series_summary(group):
     count, read, total = group['count'], group['read'], group['total']
-    parts = [tx(f'{read}/{count} kayıtlı kitap okundu', f'{read}/{count} recorded books read')]
-    parts.append(tx(f'Seri uzunluğu: {total}', f'Series length: {total}') if total else tx('Seri uzunluğu bilinmiyor', 'Series length unknown'))
+    parts = [txf('{0}/{1} kayıtlı kitap okundu', '{0}/{1} recorded books read', read, count)]
+    parts.append(txf('Seri uzunluğu: {0}', 'Series length: {0}', total) if total else tx('Seri uzunluğu bilinmiyor', 'Series length unknown'))
     if group['state'] == 'complete':
         parts.append(tx('Belirtilen sıra numaralarının tamamı okundu', 'All declared numbered volumes read'))
     if group['missing']:
         nums = ', '.join(map(str, group['missing'][:12]))
         if len(group['missing']) > 12:
             nums += f' … (+{len(group["missing"])-12})'
-        parts.append(tx(f'Eksik sıra kayıtları: {nums}', f'Missing number records: {nums}'))
+        parts.append(txf('Eksik sıra kayıtları: {0}', 'Missing number records: {0}', nums))
     if group['inconsistent']:
         parts.append(tx('Sıra numarası belirtilen toplamı aşıyor', 'A number exceeds the declared total'))
     if group['next_book']:
         title = group['next_book'].get('title', '')
-        parts.append(tx(f'Sıradaki kayıtlı kitap: {title}', f'Next recorded book: {title}'))
+        parts.append(txf('Sıradaki kayıtlı kitap: {0}', 'Next recorded book: {0}', title))
     return '  ·  '.join(parts)
 
 
@@ -182,10 +182,10 @@ class OrganizationPage(QWidget):
         groups = self.filtered()
         count = len(self.groups)
         if self.kind == 'collections':
-            self.subtitle.setText(tx(f'{count} koleksiyon', f'{count} collections'))
+            self.subtitle.setText(txf('{0} koleksiyon', '{0} collections', count))
         else:
             n = sum(g['count'] for g in self.groups)
-            self.subtitle.setText(tx(f'{count} seri · {n} kayıtlı kitap', f'{count} series · {n} recorded books'))
+            self.subtitle.setText(txf('{0} seri · {1} kayıtlı kitap', '{0} series · {1} recorded books', count, n))
         pages = max(1, (len(groups)+PAGE_SIZE-1)//PAGE_SIZE)
         self.page = max(0, min(self.page, pages-1))
         self.prev.setEnabled(self.page > 0)
@@ -252,7 +252,7 @@ class OrganizationPage(QWidget):
         info.addWidget(title)
         if collection:
             n = len(books)
-            info.addWidget(label(tx(f'{n} kitap', f'{n} books'), 'muted'))
+            info.addWidget(label(txf('{0} kitap', '{0} books', n), 'muted'))
             if group['rules']:
                 info.addWidget(label(rule_summary(group['rules']), 'muted', True))
         else:

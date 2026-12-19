@@ -1,10 +1,11 @@
 """Local reading controls, insights and display preferences."""
 from datetime import date
-from PySide6.QtCore import Qt, QRectF
+from PySide6.QtCore import Qt, QRectF, QLocale
+from translations import get_language, locale_name
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout,
     QSpinBox, QProgressBar, QListWidget, QScrollArea, QAbstractSpinBox, QGridLayout)
-from modern_ui import tx, label, button, combo, set_combo, divider, themed_scroll
+from modern_ui import txf, tx, label, button, combo, set_combo, divider, themed_scroll
 from reading_features import FORMATS, MAX_PAGES, reading_of, current_session, progress_of, insights, all_time_insights
 from theme import PALETTES
 from date_input import DateInput
@@ -220,7 +221,7 @@ class MonthlyChart(QWidget):
             painter.drawText(QRectF(12, 0, self.width()-24, height), Qt.AlignCenter,
                              tx('Henüz tarihli okuma kaydı yok.', 'No dated reading records yet.'))
         maximum = max(1, max(self.values))
-        months = tx('O Ş M N M H T A E E K A', 'J F M A M J J A S O N D').split()
+        months = tx('O Ş M N M H T A E E K A', 'J F M A M J J A S O N D').split() if get_language() in ('TR', 'EN') else [QLocale(locale_name()).monthName(i, QLocale.FormatType.NarrowFormat) for i in range(1, 13)]
         for i, value in enumerate(self.values):
             x = 12 + i * width
             h = height * value / maximum
@@ -358,7 +359,7 @@ class ReadingInsights(QWidget):
         self.goal_save.setText(tx('Hedefi kaydet', 'Save goal'))
         selected_month = self.month.currentData() or 0
         names = tx('Ocak Şubat Mart Nisan Mayıs Haziran Temmuz Ağustos Eylül Ekim Kasım Aralık',
-                   'January February March April May June July August September October November December').split()
+                   'January February March April May June July August September October November December').split() if get_language() in ('TR', 'EN') else [QLocale(locale_name()).monthName(i) for i in range(1, 13)]
         self.month.blockSignals(True)
         try:
             self.month.clear()
@@ -384,8 +385,7 @@ class ReadingInsights(QWidget):
         books = self.app.db.get_all_books()
         stats = insights(books, self.year.value(), self.month.currentData())
         lifetime = all_time_insights(books)
-        self.all_time.setText(tx(f'Tüm zamanlar: {lifetime["completed"]} tamamlanan okuma · {lifetime["undated"]} tarihi bilinmeyen',
-                                 f'All time: {lifetime["completed"]} completed readings · {lifetime["undated"]} undated'))
+        self.all_time.setText(txf('Tüm zamanlar: {0} tamamlanan okuma · {1} tarihi bilinmeyen', 'All time: {0} completed readings · {1} undated', lifetime['completed'], lifetime['undated']))
         for widget, value in zip(self.metrics, (stats['completed'], stats['pages'], f"{stats['average_rating']:.1f}/5" if stats['average_rating'] is not None else '—')):
             widget.setText(str(value))
         self.chart.values = stats['monthly']
@@ -398,7 +398,7 @@ class ReadingInsights(QWidget):
         self.goal_caption.setText(f"{stats['completed']} / {target}" if target else tx('İsteğe bağlı hedef belirle.', 'Set an optional goal.'))
         from library_tools import recap
         summary=recap(books,self.year.value(),self.month.currentData())
-        self.recap_caption.setText(tx(f'{summary["completed"]} tarihli tamamlanan okuma · {summary["rereads"]} yeniden okuma',f'{summary["completed"]} dated completions · {summary["rereads"]} rereads'))
+        self.recap_caption.setText(txf('{0} tarihli tamamlanan okuma · {1} yeniden okuma', '{0} dated completions · {1} rereads', summary['completed'], summary['rereads']))
         for field,widget in self.distributions.items():
             widget.setText('\n'.join(f'{format_caption(name) if field=="format" else name} · {count}' for name,count in summary[field][:8]) or tx('Henüz veri yok.','No data yet.'))
         for widget, values in ((self.categories, stats['categories']), (self.authors, stats['authors'])):

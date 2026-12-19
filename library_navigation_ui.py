@@ -3,7 +3,8 @@ from datetime import date
 from PySide6.QtCore import Qt, QSize, QRect, QEvent, QTimer
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (QWidget,QVBoxLayout,QHBoxLayout,QGridLayout,QScrollArea,QDialog,QLineEdit,QListWidget,QListWidgetItem,QLabel,QFrame,QCheckBox,QSizePolicy,QLayout,QAbstractItemView,QPushButton,QSpacerItem)
-from modern_ui import tx,text,label,button,combo,set_combo,divider,themed_scroll,with_icon,ui_icon
+from translations import get_language, format_book_count
+from modern_ui import txf, tx,text,label,button,combo,set_combo,divider,themed_scroll,with_icon,ui_icon
 from book_card import cover_pixmap
 from reading_ui import progress_bar
 from reading_features import progress_of, insights
@@ -73,7 +74,7 @@ class HomeBookTile(QFrame):
         if active:
             p, total, percent = progress_of(book)
             info.addSpacing(3)
-            info.addWidget(label(f'{p}/{total} · {percent}%' if total else tx(f'{p} sayfa', f'{p} pages'), 'muted'))
+            info.addWidget(label(f'{p}/{total} · {percent}%' if total else txf('{0} sayfa', '{0} pages', p), 'muted'))
             if percent is not None:
                 bar = progress_bar(percent)
                 bar.setMaximumWidth(300)
@@ -132,7 +133,7 @@ class HomeMetricButton(QPushButton):
 
 def metric_button(app, key, caption, count, parent):
     # Parent before polishing so the application stylesheet and font apply.
-    tile = HomeMetricButton(f'{count} {caption}', parent)
+    tile = HomeMetricButton(format_book_count(count) if key == 'all' and get_language() not in ('TR', 'EN') else f'{count} {caption}', parent)
     tile.setObjectName('headerMetric')
     tile.setCursor(Qt.PointingHandCursor)
     tile.setToolTip(caption)
@@ -652,7 +653,7 @@ class ShelfView(QScrollArea):
                     h = QHBoxLayout(header); h.setContentsMargins(3,8,3,2); h.setSpacing(10)
                     title = label(caption,'shelfGroupTitle',True)
                     h.addWidget(title,1)
-                    h.addWidget(label(tx(f'{len(items)} kitap', f'{len(items)} books'), 'muted'))
+                    h.addWidget(label(txf('{0} kitap', '{0} books', len(items)), 'muted'))
                     header.setMinimumHeight(h.sizeHint().height())
                     self.shelves.addWidget(header)
                 for start in range(0,len(items),self._cols):
@@ -757,7 +758,7 @@ class SearchDialog(QDialog):
         if self.rows:
             self.list.setCurrentRow(0)
         self.open_btn.setEnabled(bool(self.rows))
-        self.count.setText(tx('Aramak için yazmaya başla.','Start typing to search.') if not self.search.text().strip() else tx(f'{len(self.rows)} sonuç',f'{len(self.rows)} results') if self.rows else tx('Sonuç bulunamadı.','No results found.'))
+        self.count.setText(tx('Aramak için yazmaya başla.','Start typing to search.') if not self.search.text().strip() else txf('{0} sonuç', '{0} results', len(self.rows)) if self.rows else tx('Sonuç bulunamadı.','No results found.'))
 
     def choose(self):
         n=self.list.currentRow()
@@ -793,7 +794,7 @@ class QueueDialog(QDialog):
         for i,b in enumerate(self.books):
             item=QListWidgetItem(QIcon(cover_pixmap(b,QSize(28,42),self.app.theme)),f'{i+1}. {b.get("title", "")}\n{b.get("author", "")}')
             item.setSizeHint(QSize(0,56)); self.list.addItem(item)
-        self.count.setText(tx(f'{len(self.books)} kitap',f'{len(self.books)} books'))
+        self.count.setText(txf('{0} kitap', '{0} books', len(self.books)))
         ids={b['id'] for b in self.books}; self.candidates.clear(); self.candidates.addItem(tx('Kitap seç…','Choose a book…'),None)
         for b in sorted(self.all_books,key=lambda b:str(b.get('title','')).casefold()):
             if b['id'] not in ids and b.get('reading_status')!='read':self.candidates.addItem(f'{b.get("title", "")} · {b.get("author", "")}',b['id'])

@@ -4,12 +4,12 @@ from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QApplication, QVBoxLayout, QHBoxLayout, QFormLayout,
                                QCheckBox, QFileDialog, QTabWidget, QWidget, QScrollArea)
-from modern_ui import tx, text, label, button, combo, set_combo, divider, themed_scroll, confirm_delete, localized_notice
+from modern_ui import txf, tx, text, label, button, combo, set_combo, divider, themed_scroll, confirm_delete, localized_notice
 from collection_management_ui import SORT_KEYS, import_csv, export_csv
 from backup_manager import make_backup, restore_backup
 from refinement_tools import backup_snapshot, unused_covers, quarantine_covers
 from library_features import APP_VERSION
-from translations import get_language
+from translations import get_language, language_options
 
 
 def setting_bool(settings, key, default=True):
@@ -38,7 +38,7 @@ class SettingsPage(QWidget):
         form.setSpacing(12)
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         self.theme = self.localized_combo([('Sistem', 'System', 'System'), ('Açık', 'Light', 'Light'), ('Koyu', 'Dark', 'Dark')])
-        self.language = combo([('Türkçe', 'TR'), ('English', 'EN')])
+        self.language = combo(language_options())
         self.size = self.localized_combo([('Küçük', 'Small', 'small'), ('Orta', 'Medium', 'medium'), ('Büyük', 'Large', 'large')])
         self.mode = self.localized_combo([('Minimal', 'Minimal', 'minimal'), ('Standart', 'Standard', 'standard'), ('Detaylı', 'Detailed', 'detailed')])
         self.sort = combo([(text(k), k) for k in SORT_KEYS])
@@ -231,7 +231,7 @@ class SettingsPage(QWidget):
             self.app.statusBar().clearMessage()
             message = str(error) if error else tx('Yedek oluşturuldu ve doğrulandı.', 'Backup created and verified.')
             if not error and missing:
-                message += '\n' + tx(f'{len(missing)} kapak dosyası zaten eksikti.', f'{len(missing)} cover files were already missing.')
+                message += '\n' + txf('{0} kapak dosyası zaten eksikti.', '{0} cover files were already missing.', len(missing))
             localized_notice(self, tx('Yedekleme', 'Backup'), message)
         self.app.jobs.start(lambda: make_backup(snapshot, path), finished)
 
@@ -245,12 +245,12 @@ class SettingsPage(QWidget):
             if not paths:
                 localized_notice(self, title, tx('Ayrılabilecek kapak bulunamadı.', 'No eligible covers found.'))
                 return
-            if not confirm_delete(self, title, tx(f'{len(paths)} kapak ayrı bir yerel klasöre taşınacak. Hiçbir dosya kalıcı silinmez.', f'{len(paths)} covers will be moved to a separate local folder. No files will be permanently deleted.'), tx('Ayır', 'Quarantine')):
+            if not confirm_delete(self, title, txf('{0} kapak ayrı bir yerel klasöre taşınacak. Hiçbir dosya kalıcı silinmez.', '{0} covers will be moved to a separate local folder. No files will be permanently deleted.', len(paths)), tx('Ayır', 'Quarantine')):
                 return
             if self.app.jobs.busy:
                 raise ValueError(tx('Başka bir yerel işlem başladı.', 'Another local operation started.'))
             target, count = quarantine_covers(self.app.db, paths)
-            message = tx(f'{count} kapak ayrıldı.', f'{count} covers quarantined.') + (f'\n{target}' if target else '')
+            message = txf('{0} kapak ayrıldı.', '{0} covers quarantined.', count) + (f'\n{target}' if target else '')
         except Exception as error:
             message = str(error)
         localized_notice(self, title, message)
@@ -275,7 +275,7 @@ class SettingsPage(QWidget):
             self.app.after_restore()
             message = tx('Kütüphane geri yüklendi. Önceki verilerin yedeği:', 'Library restored. Previous library backup:') + '\n' + str(recovery)
             if missing:
-                message += '\n' + tx(f'{len(missing)} kapak arşivde eksikti.', f'{len(missing)} covers were missing in the archive.')
+                message += '\n' + txf('{0} kapak arşivde eksikti.', '{0} covers were missing in the archive.', len(missing))
         finally:
             QApplication.restoreOverrideCursor()
         localized_notice(self, tx('Geri yükleme', 'Restore'), message)

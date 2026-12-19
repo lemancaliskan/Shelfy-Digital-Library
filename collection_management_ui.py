@@ -3,7 +3,7 @@ from pathlib import Path
 from datetime import date
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, QLineEdit,
     QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QFileDialog)
-from modern_ui import tx, text, label, button, combo, set_combo, dialog_footer, localized_notice, confirm_delete
+from modern_ui import txf, tx, text, label, button, combo, set_combo, dialog_footer, localized_notice, confirm_delete
 from collection_features import OWNERSHIP, LOAN_STATES, ownership_of, loan_of, ownership_changes, returned_ownership, preview_catalog, export_catalog
 from date_input import DateInput
 from reading_features import FORMATS
@@ -116,8 +116,7 @@ class CatalogPreview(QDialog):
         root.setContentsMargins(22, 20, 22, 20)
         root.setSpacing(12)
         root.addWidget(label(self.windowTitle(), 'dialogTitle'))
-        root.addWidget(label(tx(f'{len(accepted)} kitap eklenecek · {len(issues)} satır atlanacak',
-                                f'{len(accepted)} books to add · {len(issues)} rows skipped'), 'section'))
+        root.addWidget(label(txf('{0} kitap eklenecek · {1} satır atlanacak', '{0} books to add · {1} rows skipped', len(accepted), len(issues)), 'section'))
         root.addWidget(label(tx('Mevcut kitaplar değiştirilmeyecek. Hatalı ve mükerrer satırlar atlanır. CSV kapakları, notları, koleksiyonları veya okuma geçmişini içermez.',
                                 'Existing books will not be modified. Invalid and duplicate rows are skipped. CSV does not contain covers, notes, collections or reading history.'), 'muted', True))
         table = QTableWidget(0, 3)
@@ -155,7 +154,7 @@ def import_csv(parent):
         count = parent.operation(lambda: parent.db.import_catalog(path, accepted))
         if count:
             parent.refresh()
-            parent.statusBar().showMessage(tx(f'{count} kitap eklendi.', f'{count} books imported.'), 5000)
+            parent.statusBar().showMessage(txf('{0} kitap eklendi.', '{0} books imported.', count), 5000)
 
 
 def export_csv(parent):

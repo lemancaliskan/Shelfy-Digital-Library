@@ -2,14 +2,17 @@
 from PySide6.QtCore import Qt, QSize, QPoint, QRect
 from PySide6.QtGui import QIcon, QPalette, QGuiApplication
 from PySide6.QtWidgets import QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QComboBox, QFrame, QListView, QApplication
-from translations import get_language, get_text
+from translations import get_language, get_text, translate, translate_format
 from theme import ROOT
 from popup_geometry import menu_position
 
 
 def tx(tr, en):
-    return tr if get_language() == 'TR' else en
+    return translate(tr, en)
 
+
+def txf(tr, en, *values):
+    return translate_format(tr, en, *values)
 
 def text(key):
     return get_text(key).strip()

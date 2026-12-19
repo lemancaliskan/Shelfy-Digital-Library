@@ -2,7 +2,7 @@
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, QTabWidget,
     QWidget, QTreeWidget, QTreeWidgetItem, QComboBox, QAbstractItemView)
-from modern_ui import tx, label, button, combo, confirm_delete, localized_notice
+from modern_ui import txf, tx, label, button, combo, confirm_delete, localized_notice
 from library_health import audit_library, metadata_values
 
 ISSUES = {
@@ -116,7 +116,7 @@ class LibraryHealthDialog(QDialog):
         by_id = {b['id']: b for b in self.books}
         selected = self.kind.currentData()
         issues = [i for i in self.issues if not selected or i['kind'] == selected]
-        self.summary.setText(tx(f'{len(issues)} kontrol sonucu · {len(self.books)} kitap', f'{len(issues)} review results · {len(self.books)} books'))
+        self.summary.setText(txf('{0} kontrol sonucu · {1} kitap', '{0} review results · {1} books', len(issues), len(self.books)))
         self.page = max(0, min(self.page, (len(issues)-1)//100))
         self.previous_page.setEnabled(self.page > 0)
         self.next_page.setEnabled((self.page+1)*100 < len(issues))
@@ -197,8 +197,7 @@ class LibraryHealthDialog(QDialog):
         self.apply_button.setEnabled(self.expected is not None)
         if self.expected:
             n, rules = self.expected
-            self.preview.setText(tx(f'{n} kitap ve {rules} akıllı koleksiyon kuralı güncellenecek. Silinen kitap kayıtlarına dokunulmaz.',
-                f'{n} books and {rules} smart collection rules will change. Deleted records remain untouched.'))
+            self.preview.setText(txf('{0} kitap ve {1} akıllı koleksiyon kuralı güncellenecek. Silinen kitap kayıtlarına dokunulmaz.', '{0} books and {1} smart collection rules will change. Deleted records remain untouched.', n, rules))
         else:
             self.preview.setText(tx('Bir mevcut değer ve farklı bir hedef seç.', 'Select a current value and a different target.'))
 

@@ -5,7 +5,7 @@ from PySide6.QtCore import QEvent, QPointF, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QHBoxLayout, QWidget
 
-from modern_ui import button, label, tx
+from modern_ui import txf, button, label, tx
 from theme import PALETTES
 
 
@@ -46,7 +46,7 @@ def star_strip(value, theme, size=14, count=5, gap=2, preview=False):
 
 
 def rating_caption(value):
-    return tx(f'Puan: {value}/5', f'Rating: {value}/5') if value else tx('Puanlanmadı', 'Not rated')
+    return txf('Puan: {0}/5', 'Rating: {0}/5', value) if value else tx('Puanlanmadı', 'Not rated')
 
 
 class StarRating(QWidget):
@@ -63,7 +63,7 @@ class StarRating(QWidget):
         layout.setSpacing(2)
         for number in range(1, 6):
             star = button('', lambda checked=False, n=number: self.set_value(n),
-                          'ratingStar', tx(f'{number} yıldız', f'{number} stars'))
+                          'ratingStar', txf('{0} yıldız', '{0} stars', number))
             star.setCheckable(True)
             star.setAutoDefault(False)
             star.setFixedSize(30, 32)

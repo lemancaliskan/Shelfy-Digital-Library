@@ -20,12 +20,40 @@ from collection_management_ui import ownership_options
 from modern_ui import confirm_delete
 
 
+def _set_metadata_text(widget, value):
+    """An empty metadata field is not the first item in its suggestion list."""
+    value = str(value or '')
+    widget.setCurrentIndex(widget.findText(value, Qt.MatchExactly | Qt.MatchCaseSensitive) if value else -1)
+    widget.setEditText(value)
+    widget.lineEdit().setCursorPosition(0)
+
+
+def _metadata_combo(options, value):
+    """Keep long library records from defining the minimum width of the form."""
+    widget = combo([(x, x) for x in options], True)
+    widget.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+    widget.setMinimumContentsLength(12)
+    widget.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+    if widget.completer():
+        widget.completer().setCaseSensitivity(Qt.CaseInsensitive)
+        widget.completer().setFilterMode(Qt.MatchContains)
+    _set_metadata_text(widget, value)
+    return widget
+
+
+def _flexible_form(layout):
+    # Long translated labels may use their own row rather than squeeze the input.
+    layout.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+    layout.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+    return layout
+
+
 class BookDialog(QDialog):
     def __init__(self, parent, book=None, *, initial_series='', template=None):
         super().__init__(parent)
         self.parent_app = parent
         # A template is a new draft, never a second copy of personal reading history.
-        self.book = book or ({k: template[k] for k in ('author', 'publisher', 'language', 'category', 'subcategory', 'series', 'tags', 'translator', 'edition') if k in template} if template else {})
+        self.book = book or ({k: template[k] for k in ('author', 'publisher', 'language', 'category', 'subcategory', 'series', 'tags') if k in template} if template else {})
         self.is_template = template is not None and book is None
         catalog = parent.db.get_all_books()
         if self.is_template and template.get('reading'):
@@ -49,28 +77,30 @@ class BookDialog(QDialog):
         scroll = QScrollArea()
         content = QWidget()
         themed_scroll(scroll, content)
+        # Normally the form fits horizontally; allow access rather than clip
+        # content on very narrow screens or unusually large system fonts.
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.form_scroll = scroll
         root.addWidget(scroll, 1)
         body = QVBoxLayout(content)
         body.setContentsMargins(0, 0, 8, 0)
         body.setSpacing(12)
         grid = QGridLayout()
         grid.setSpacing(10)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
         self.fields = {}
         def field(key, name, row, col, options=None):
             v = self.book.get(key, '')
             cell = QVBoxLayout()
             cell.setSpacing(5)
-            cell.addWidget(label(name, 'eyebrow'))
+            cell.addWidget(label(name, 'eyebrow', True))
             if options is not None:
-                inp = combo([(x, x) for x in options], True)
-                inp.setCurrentText(str(v or ''))
-                if inp.completer():
-                    inp.completer().setCaseSensitivity(Qt.CaseInsensitive)
-                    inp.completer().setFilterMode(Qt.MatchContains)
-                inp.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+                inp = _metadata_combo(options, v)
             else:
                 inp = QLineEdit(str(v or ''))
                 inp.setClearButtonEnabled(True)
+                inp.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
             inp.setAccessibleName(name)
             cell.addWidget(inp)
             grid.addLayout(cell, row, col)
@@ -97,67 +127,22 @@ class BookDialog(QDialog):
             1,
             parent.values('subcategory', self.book.get('category'))
         )
-        field('translator', tx('Çevirmen', 'Translator'), 4, 0, parent.values('translator'))
-        field('edition', tx('Baskı numarası', 'Edition'), 4, 1)
         def category_changed(value):
             old = sub.currentText()
             sub.blockSignals(True)
             sub.clear()
             sub.addItems(parent.values('subcategory', value))
-            sub.setCurrentText(old)
+            _set_metadata_text(sub, old)
             sub.blockSignals(False)
         cat.currentTextChanged.connect(category_changed)
         info_l.addLayout(grid)
         body.addWidget(info)
-        status_panel = QFrame()
-        status_panel.setObjectName('formSection')
-        status_l = QVBoxLayout(status_panel)
-        status_l.setContentsMargins(14, 12, 14, 14)
-        status_l.setSpacing(8)
-        status_l.addWidget(label(tx('Koleksiyon', 'Collection'), 'section'))
-        statuses = [(text(k), k) for k in ('unread', 'in_progress', 'read')]
-        self.status = combo(statuses)
-        set_combo(self.status, self.book.get('reading_status', 'unread'))
-        self.stock = combo(ownership_options())
-        scope, direction = parent.scope
-        default_stock = 'wishlist' if scope == 'wishlist' else 'owned'
-        if scope == 'loans' and direction in ('borrowed_in', 'loaned_out'):
-            default_stock = direction
-        initial_stock = ownership_of(self.book) if book else default_stock
-        set_combo(self.stock, initial_stock)
-        form = QFormLayout()
-        form.addRow(text('reading_status').capitalize(), self.status)
-        form.addRow(text('stock_status').capitalize(), self.stock)
-        status_l.addLayout(form)
-        self.loan_person = QLineEdit(loan_of(self.book)['person'])
-        self.loan_date = DateInput(loan_of(self.book)['date'], parent.theme)
-        self.loan_due = DateInput(loan_of(self.book)['due_date'], parent.theme, allow_future=True)
-        self.loan_panel = QWidget(status_panel)
-        loan_form = QFormLayout(self.loan_panel)
-        loan_form.setContentsMargins(0, 0, 0, 0)
-        loan_form.addRow(tx('Kişi', 'Person'), self.loan_person)
-        loan_form.addRow(tx('Ödünç tarihi', 'Loan date'), self.loan_date)
-        loan_form.addRow(tx('İade tarihi', 'Due date'), self.loan_due)
-        status_l.addWidget(self.loan_panel)
-        self.stock.currentIndexChanged.connect(lambda: self.loan_panel.setVisible(self.stock.currentData() in LOAN_STATES))
-        self.loan_panel.setVisible(initial_stock in LOAN_STATES)
-        body.addWidget(status_panel)
-        optional = QFrame()
-        optional.setObjectName('formSection')
-        optional_l = QVBoxLayout(optional)
-        optional_l.setContentsMargins(14, 12, 14, 14)
-        toggle = button(tx('Ek bilgiler', 'Additional information'), role='quiet')
-        toggle.setCheckable(True)
-        toggle.setAutoDefault(False)
-        optional_l.addWidget(toggle)
-        self.optional_panel = QWidget(optional)
-        extra = QFormLayout(self.optional_panel)
+        # Keep the supplementary book fields inline, above ownership and loans.
+        self.optional_panel = QWidget(info)
+        extra = _flexible_form(QFormLayout(self.optional_panel))
         extra.setContentsMargins(0, 0, 0, 0)
-        self.series = combo([('', '')] + [(x, x) for x in parent.values('series')], True)
-        self.series.setCurrentText(str(self.book.get('series') or (initial_series if book is None else '') or ''))
-        if self.series.completer():
-            self.series.completer().setCaseSensitivity(Qt.CaseInsensitive)
-            self.series.completer().setFilterMode(Qt.MatchContains)
+        self.series = _metadata_combo([''] + parent.values('series'),
+                                      self.book.get('series') or (initial_series if book is None else ''))
         self.series_number = QSpinBox()
         self.series_number.setRange(0, 10000)
         self.series_number.setSpecialValueText(tx('Belirtilmedi', 'Not specified'))
@@ -200,12 +185,40 @@ class BookDialog(QDialog):
                               (tx('Etiketler', 'Tags'), tag_row), (tx('Format', 'Format'), self.format),
                               (tx('Toplam sayfa', 'Total pages'), self.pages), (tx('Puanım', 'My rating'), self.rating)]:
             extra.addRow(title, widget)
-        optional_l.addWidget(self.optional_panel)
-        expanded = bool(self.series.currentText() or tags_of(self.book))
-        toggle.setChecked(expanded)
-        self.optional_panel.setVisible(expanded)
-        toggle.toggled.connect(self.optional_panel.setVisible)
-        body.addWidget(optional)
+        info_l.addWidget(self.optional_panel)
+        status_panel = QFrame()
+        status_panel.setObjectName('formSection')
+        status_l = QVBoxLayout(status_panel)
+        status_l.setContentsMargins(14, 12, 14, 14)
+        status_l.setSpacing(8)
+        status_l.addWidget(label(tx('Koleksiyon', 'Collection'), 'section'))
+        statuses = [(text(k), k) for k in ('unread', 'in_progress', 'read')]
+        self.status = combo(statuses)
+        set_combo(self.status, self.book.get('reading_status', 'unread'))
+        self.stock = combo(ownership_options())
+        scope, direction = parent.scope
+        default_stock = 'wishlist' if scope == 'wishlist' else 'owned'
+        if scope == 'loans' and direction in ('borrowed_in', 'loaned_out'):
+            default_stock = direction
+        initial_stock = ownership_of(self.book) if book else default_stock
+        set_combo(self.stock, initial_stock)
+        form = _flexible_form(QFormLayout())
+        form.addRow(text('reading_status').capitalize(), self.status)
+        form.addRow(text('stock_status').capitalize(), self.stock)
+        status_l.addLayout(form)
+        self.loan_person = QLineEdit(loan_of(self.book)['person'])
+        self.loan_date = DateInput(loan_of(self.book)['date'], parent.theme)
+        self.loan_due = DateInput(loan_of(self.book)['due_date'], parent.theme, allow_future=True)
+        self.loan_panel = QWidget(status_panel)
+        loan_form = _flexible_form(QFormLayout(self.loan_panel))
+        loan_form.setContentsMargins(0, 0, 0, 0)
+        loan_form.addRow(tx('Kişi', 'Person'), self.loan_person)
+        loan_form.addRow(tx('Ödünç tarihi', 'Loan date'), self.loan_date)
+        loan_form.addRow(tx('İade tarihi', 'Due date'), self.loan_due)
+        status_l.addWidget(self.loan_panel)
+        self.stock.currentIndexChanged.connect(lambda: self.loan_panel.setVisible(self.stock.currentData() in LOAN_STATES))
+        self.loan_panel.setVisible(initial_stock in LOAN_STATES)
+        body.addWidget(status_panel)
         cover_panel = QFrame()
         cover_panel.setObjectName('formSection')
         cover_l = QVBoxLayout(cover_panel)

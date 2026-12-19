@@ -7,7 +7,7 @@ from datetime import date
 from PySide6.QtWidgets import QApplication, QFileDialog
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QListWidget, QListWidgetItem,
                                QPlainTextEdit, QLineEdit, QAbstractItemView, QWidget, QSplitter)
-from modern_ui import tx, text, label, button, combo, divider, confirm_delete
+from modern_ui import txf, tx, text, label, button, combo, divider, confirm_delete
 from library_features import journal_entries, search_key
 from library_tools import journal_rows, journal_text
 
@@ -90,7 +90,7 @@ class JournalDialog(QDialog):
             snippet=' '.join(value.split()); page=entry.get('page'); stamp=entry.get('created_on')
             item=QListWidgetItem(mark+f'{book.get("title", "")} · {caption}'+(f' · {tx("Sayfa", "Page")} {page}' if page else '')+(f' · {stamp}' if stamp else '')+'\n'+snippet[:110]+('…' if len(snippet)>110 else ''))
             self.rows.append((book['id'],kind,index,value)); self.list.addItem(item)
-        self.count.setText(tx(f'{len(self.rows)} kayıt', f'{len(self.rows)} entries'))
+        self.count.setText(txf('{0} kayıt', '{0} entries', len(self.rows)))
         if self.rows:
             self.list.setCurrentRow(0)
         self.show_entry()
@@ -105,7 +105,7 @@ class JournalDialog(QDialog):
             book,kind,entry=self.selected_entry()
             flag=entry.get('favorite' if kind=='quotes' else 'pinned')
             self.entry_title.setText(str(book.get('title') or ''))
-            self.entry_source.setText(' · '.join(str(v) for v in (book.get('author'),tx('Alıntı','Quote') if kind=='quotes' else tx('Not','Note'),tx(f"Sayfa {entry['page']}",f"Page {entry['page']}") if entry.get('page') else '',entry.get('created_on')) if v))
+            self.entry_source.setText(' · '.join(str(v) for v in (book.get('author'),tx('Alıntı','Quote') if kind=='quotes' else tx('Not','Note'),txf('Sayfa {0}', 'Page {0}', entry['page']) if entry.get('page') else '',entry.get('created_on')) if v))
             self.flag_btn.setText(tx('Favoriden çıkar','Unfavorite') if flag and kind=='quotes' else tx('Sabitlemeyi kaldır','Unpin') if flag else tx('Favorile','Favorite') if kind=='quotes' else tx('Sabitle','Pin'))
         if not enabled:
             self.entry_title.clear(); self.entry_source.clear()
@@ -197,6 +197,7 @@ class DeletedBooksDialog(QDialog):
         root.addWidget(label(tx('Silinen kitapları tek tek veya topluca geri alabilirsin. Otomatik silme yok.',
                                 'Recover deleted books individually or together. Nothing is automatically purged.'), 'muted', True))
         self.list = QListWidget(self)
+        self.list.setObjectName("deletedBooksList")
         self.list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         root.addWidget(self.list, 1)
         self.count = label('', 'muted')
@@ -204,10 +205,16 @@ class DeletedBooksDialog(QDialog):
         row = QHBoxLayout()
         self.restore_btn = button(tx('Seçileni geri yükle', 'Restore selected'), lambda: self.restore(False), 'primary')
         self.all_btn = button(tx('Tümünü geri yükle', 'Restore all'), lambda: self.restore(True))
-        self.forget_btn = button(tx('Kurtarma kaydını sil', 'Remove recovery entry'), self.forget, 'danger')
-        for b in (self.restore_btn, self.all_btn, self.forget_btn):
-            row.addWidget(b)
+        self.forget_btn = button(tx('Seçileni sil', 'Delete selected'), self.forget, 'danger')
+        self.forget_all_btn = button(tx('Tümünü sil', 'Delete all'), self.forget_all, 'danger')
+        for control in (self.restore_btn, self.all_btn):
+            row.addWidget(control, 1)
         root.addLayout(row)
+        remove_row = QHBoxLayout()
+        for control in (self.forget_btn, self.forget_all_btn):
+            control.setAutoDefault(False)
+            remove_row.addWidget(control, 1)
+        root.addLayout(remove_row)
         root.addWidget(label(tx('Kurtarma kaydını silmek önceki yedekleri ve kapak dosyalarını silmez.',
                                 'Removing a recovery entry does not erase earlier backups or cover files.'), 'muted', True))
         root.addWidget(button(tx('Kapat', 'Close'), self.accept))
@@ -221,7 +228,7 @@ class DeletedBooksDialog(QDialog):
             item = QListWidgetItem(f'{book.get("title", "")} · {book.get("author", "")}')
             item.setData(Qt.ItemDataRole.UserRole, book['id'])
             self.list.addItem(item)
-        self.count.setText(tx(f'{len(self.books)} silinen kitap', f'{len(self.books)} deleted books'))
+        self.count.setText(txf('{0} silinen kitap', '{0} deleted books', len(self.books)))
         self.update_buttons()
 
     def selected_ids(self):
@@ -232,6 +239,7 @@ class DeletedBooksDialog(QDialog):
         self.restore_btn.setEnabled(selected)
         self.forget_btn.setEnabled(selected)
         self.all_btn.setEnabled(bool(self.books))
+        self.forget_all_btn.setEnabled(bool(self.books))
 
     def restore(self, all_books):
         ids = [b['id'] for b in self.books] if all_books else self.selected_ids()
@@ -246,6 +254,19 @@ class DeletedBooksDialog(QDialog):
                 tx('Seçilen kitaplar artık bu ekrandan geri yüklenemez. Önceki yedekler etkilenmez. Devam edilsin mi?',
                    'Selected books can no longer be restored from this screen. Earlier backups are unaffected. Continue?'),
                 tx('Kurtarma kaydını sil', 'Remove recovery entry')):
+            if self.app.operation(lambda: self.app.db.forget_deleted(ids)):
+                self.app.refresh()
+                self.refresh()
+
+    def forget_all(self):
+        # Only purge the recovery IDs explicitly shown at confirmation time.
+        ids = [book['id'] for book in self.books]
+        if not ids:
+            return
+        if confirm_delete(self, tx('Tümünü sil', 'Delete all'),
+                txf('{0} kurtarma kaydı silinecek. Bu kitaplar artık bu ekrandan geri yüklenemez. Önceki yedekler ve kapak dosyaları etkilenmez. Devam edilsin mi?',
+                    'All {0} recovery entries will be removed. These books can no longer be restored from this screen. Earlier backups and cover files are unaffected. Continue?', len(ids)),
+                tx('Tümünü sil', 'Delete all')):
             if self.app.operation(lambda: self.app.db.forget_deleted(ids)):
                 self.app.refresh()
                 self.refresh()

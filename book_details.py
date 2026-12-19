@@ -6,7 +6,7 @@ from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, Q
     QWidget, QLabel, QTabWidget, QPlainTextEdit, QListWidget, QSpinBox, QMenu, QSizePolicy, QFrame, QLayout)
 from collection_features import ownership_of, loan_of, LOAN_STATES, overdue
 from collection_management_ui import ownership_caption, date_caption
-from modern_ui import tx, text, label, button, combo, set_combo, themed_scroll, divider, dialog_footer, confirm_delete, with_icon, exec_action_menu
+from modern_ui import txf, tx, text, label, button, combo, set_combo, themed_scroll, divider, dialog_footer, confirm_delete, with_icon, exec_action_menu
 from book_card import cover_pixmap
 from library_features import rating_of, series_books, tags_of
 from rating_stars import StarRating
@@ -318,7 +318,7 @@ class BookDetails(QDialog):
         editor=self.reading_editor; total=editor.total.value(); page=editor.page.value(); read=self.status.currentData()=='read'
         percent=100 if read else min(100,round(page*100/total)) if total else None
         self.hero_progress.setVisible(percent is not None); self.hero_progress.setValue(percent or 0)
-        self.hero_progress_text.setText(f'{total if read else page}/{total} · {percent}%' if total else '100%' if read else tx(f'{page} sayfa',f'{page} pages') if page else '')
+        self.hero_progress_text.setText(f'{total if read else page}/{total} · {percent}%' if total else '100%' if read else txf('{0} sayfa', '{0} pages', page) if page else '')
         self._fit_hero()
 
     def zoom_cover(self):

@@ -117,6 +117,11 @@ def stylesheet(theme):
     QPushButton#detailDelete:hover {{ background:{p['soft']}; color:{p['danger']}; }}
     QPushButton#detailDelete:focus {{ border:1px solid {p['danger']}; }}
     QFrame#actionPanel {{ background:{p['soft']}; border:1px solid {p['border']}; border-radius:8px; }}
+    QListWidget#deletedBooksList {{ outline:0; }}
+    QListWidget#deletedBooksList::item {{ padding:6px 8px; border:0; border-radius:4px; }}
+    QListWidget#deletedBooksList::item:hover {{ background:{p['soft']}; color:{p['onsoft']}; }}
+    QListWidget#deletedBooksList::item:selected, QListWidget#deletedBooksList::item:selected:active, QListWidget#deletedBooksList::item:selected:!active {{ background:{p['soft']}; color:{p['onsoft']}; border:0; }}
+    QListWidget#deletedBooksList::item:focus {{ outline:0; border:0; }}
     QLineEdit {{ background:{p['surface']}; color:{p['text']}; border:1px solid {p['border']}; border-radius:10px; padding:9px 11px; min-height:18px; selection-background-color:{p['accent']}; selection-color:{fg}; }}
     QScrollArea {{ background:transparent; border:0; }}
     QScrollBar::handle:vertical:hover, QScrollBar::handle:horizontal:hover {{ background:{p['muted']}; }}

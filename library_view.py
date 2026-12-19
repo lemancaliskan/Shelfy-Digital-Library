@@ -92,7 +92,7 @@ def build_sidebar(self):
     self.theme_btn = theme_btn
     theme_btn.setToolTip('')
     lang_btn = with_icon(
-        button('EN' if get_language() == 'TR' else 'TR', self.toggle_language, 'prefButton', tx('English arayüz', 'Türkçe interface')),
+        button(get_language(), self.show_language_menu, 'prefButton', tx('Dil seçimi', 'Language selector')),
         'language',
         self.theme,
         size=17
@@ -129,7 +129,7 @@ def build_main_area(self):
     main = QWidget()
     main.setObjectName('canvas')
     ml = QVBoxLayout(main)
-    ml.setContentsMargins(24, 20, 24, 14)
+    ml.setContentsMargins(24, 20, 24, 6)
     ml.setSpacing(9)
     self.organization_back = button('', self.back_to_organization, 'quiet')
     ml.addWidget(self.organization_back, 0, Qt.AlignLeft)
@@ -329,7 +329,36 @@ def build_filters(self, ml):
 
 
 def build_results(self, ml):
-    countrow = QHBoxLayout()
+    # Keep the results area independent of the wider header/toolbar spacing.
+    results = QVBoxLayout()
+    results.setContentsMargins(0, 0, 0, 0)
+    results.setSpacing(4)
+    ml.addLayout(results, 1)
+    ml = results
+    self.pagination_header = QWidget()
+    self.pagination_header.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+    countrow = QHBoxLayout(self.pagination_header)
+    countrow.setContentsMargins(0, 0, 0, 0)
+    countrow.setSpacing(4)
+    # Compact text controls, without overriding theme colours or focus styles.
+    row_height = max(26, self.fontMetrics().height() + 6)
+    def compact_control(control, square=False):
+        # QSS geometry is applied again when the button is polished (including
+        # theme changes). Keep its content-box limits consistent with the
+        # QWidget fixed size: one pixel of border on each side, no vertical
+        # padding. Otherwise a min-height of zero can reset the fixed minimum.
+        content_height = row_height - 2
+        geometry = (f'min-height: {content_height}px; max-height: {content_height}px; '
+                    f'border-width: 1px; padding: 0px {0 if square else 6}px;')
+        if square:
+            geometry += f' min-width: {content_height}px; max-width: {content_height}px;'
+        control.setStyleSheet('QPushButton { ' + geometry + ' }')
+        control.ensurePolished()
+        if square:
+            control.setFixedSize(row_height, row_height)
+        else:
+            control.setFixedHeight(row_height)
+
     self.count = label('', 'resultCount')
     countrow.addWidget(self.count)
     self.active_filter_label = label('', 'muted')
@@ -338,7 +367,7 @@ def build_results(self, ml):
     countrow.addWidget(self.clear_active)
     countrow.addStretch()
     self.undo_reopen = with_icon(button('', self.show_undo, 'smallIcon', tx('Son silme bildirimini göster', 'Show last deletion')), 'undo', self.theme, size=16)
-    self.undo_reopen.setFixedSize(30, 30)
+    compact_control(self.undo_reopen, square=True)
     self.undo_reopen.hide()
     countrow.addWidget(self.undo_reopen)
     self.select_btn = button(tx('Seç', 'Select'), self.toggle_selection, 'quiet')
@@ -348,7 +377,9 @@ def build_results(self, ml):
     countrow.addWidget(self.smart_edit)
     self.list_delete = button(tx('Listeyi sil', 'Delete list'), self.delete_list, 'danger')
     countrow.addWidget(self.list_delete)
-    ml.addLayout(countrow)
+    for control in (self.clear_active, self.select_btn, self.smart_edit, self.list_delete):
+        compact_control(control)
+    ml.addWidget(self.pagination_header)
     self.chip_scroll = QScrollArea()
     self.chip_scroll.setFrameShape(QFrame.NoFrame)
     self.chip_scroll.setWidgetResizable(True)
@@ -369,6 +400,8 @@ def build_results(self, ml):
     bulk.addWidget(self.selection_label)
     self.select_page_btn = button(tx('Bu sayfayı seç', 'Select page'), self.select_page, 'quiet')
     bulk.addWidget(self.select_page_btn)
+    self.select_all_btn = button(tx('Tümünü seç', 'Select all'), self.select_all, 'quiet')
+    bulk.addWidget(self.select_all_btn)
     bulk.addStretch()
     self.bulk_edit_btn = button(tx('Düzenle', 'Edit'), self.bulk_edit)
     self.bulk_delete_btn = button(tx('Sil', 'Delete'), self.bulk_delete, 'danger')
@@ -452,5 +485,6 @@ def build_results(self, ml):
     countrow.addWidget(self.page_info)
     self.prev = button('‹', lambda: self.change_page(-1), 'quiet', tx('Önceki sayfa', 'Previous page'))
     self.next = button('›', lambda: self.change_page(1), 'quiet', tx('Sonraki sayfa', 'Next page'))
-    countrow.addWidget(self.prev)
-    countrow.addWidget(self.next)
+    for control in (self.prev, self.next):
+        compact_control(control, square=True)
+        countrow.addWidget(control)

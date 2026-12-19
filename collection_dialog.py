@@ -1,6 +1,6 @@
 """User-defined, automatically evaluated library collections."""
 from PySide6.QtWidgets import QDialog, QVBoxLayout, QFormLayout, QLineEdit, QCheckBox, QWidget, QScrollArea
-from modern_ui import tx, text, label, combo, set_combo, divider, dialog_footer, localized_notice, themed_scroll
+from modern_ui import txf, tx, text, label, combo, set_combo, divider, dialog_footer, localized_notice, themed_scroll
 from library_features import smart_matches, tags_of
 from reading_features import FORMATS
 from reading_ui import format_caption
@@ -80,7 +80,7 @@ class SmartCollectionDialog(QDialog):
 
     def update_matches(self, *_):
         count = sum(smart_matches(b, self.current_rules()) for b in self.books)
-        self.match_count.setText(tx(f'{count} eşleşen kitap', f'{count} matching books'))
+        self.match_count.setText(txf('{0} eşleşen kitap', '{0} matching books', count))
 
     def save(self):
         name = self.name.text().strip()

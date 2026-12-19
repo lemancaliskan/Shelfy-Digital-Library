@@ -1,4 +1,7 @@
-"""English and Turkish interface translations."""
+"""Offline interface translations. Stored record values remain language-independent."""
+import json
+from pathlib import Path
+from functools import lru_cache
 
 LANG_EN = {
     "app_title": "Shelfy - Digital Library Management",
@@ -88,18 +91,69 @@ LANG_TR = {
     "sort_za": "Z'den A'ya",
 }
 
-_current_lang = "TR"
+# Stable IDs: do not translate persisted setting values or book metadata.
+LANGUAGES = (
+    ('Türkçe', 'TR', 'tr_TR'), ('English', 'EN', 'en_US'),
+    ('Български', 'BG', 'bg_BG'), ('Русский', 'RU', 'ru_RU'),
+    ('한국어', 'KO', 'ko_KR'), ('日本語', 'JA', 'ja_JP'),
+    ('Español', 'ES', 'es_ES'), ('Português (Brasil)', 'PT', 'pt_BR'),
+    ('Italiano', 'IT', 'it_IT'), ('Deutsch', 'DE', 'de_DE'),
+    ('Français', 'FR', 'fr_FR'), ('简体中文', 'ZH', 'zh_CN'),
+)
+LANGUAGE_CODES = tuple(code for _, code, _ in LANGUAGES)
+_current_lang = 'TR'
 
 
 def set_language(lang_code):
     global _current_lang
-    _current_lang = lang_code
+    _current_lang = lang_code if lang_code in LANGUAGE_CODES else 'TR'
 
 
 def get_language():
     return _current_lang
 
 
+def language_options():
+    return [(name, code) for name, code, _ in LANGUAGES]
+
+
+def locale_name():
+    return next(locale for _, code, locale in LANGUAGES if code == _current_lang)
+
+
+@lru_cache(maxsize=10)
+def _catalog(code):
+    try:
+        return json.loads((Path(__file__).resolve().parent / 'i18n' / (code.lower() + '.json')).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
+
+
 def get_text(key):
-    translations = LANG_TR if _current_lang == "TR" else LANG_EN
-    return translations.get(key, key)
+    if _current_lang == 'TR':
+        return LANG_TR.get(key, key)
+    if _current_lang == 'EN':
+        return LANG_EN.get(key, key)
+    return _catalog(_current_lang).get('keys', {}).get(key, LANG_EN.get(key, key))
+
+
+def translate(tr, en):
+    if _current_lang == 'TR':
+        return tr
+    if _current_lang == 'EN':
+        return en
+    catalog = _catalog(_current_lang)
+    return catalog.get('pairs', {}).get(tr + '\x1f' + en, catalog.get('phrases', {}).get(en, en))
+
+
+def translate_format(tr, en, *values):
+    # Format only known UI templates, never search/replace user content.
+    return translate(tr, en).format(*values)
+
+
+def format_book_count(count):
+    if _current_lang == 'TR':
+        return f'{count} kitap'
+    if _current_lang == 'EN':
+        return f'{count} book' if count == 1 else f'{count} books'
+    return translate_format('{0} kitap', '{0} books', count)

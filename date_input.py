@@ -1,4 +1,5 @@
 """Optional reading date input with a localized calendar and ISO storage."""
+from translations import locale_name
 from datetime import date
 
 from PySide6.QtCore import QDate, QLocale, Qt
@@ -59,7 +60,7 @@ class DateInput(QLineEdit):
         layout.setSpacing(10)
         calendar = QCalendarWidget(dlg)
         calendar.setObjectName('readingCalendar')
-        calendar.setLocale(QLocale(tx('tr_TR', 'en_US')))
+        calendar.setLocale(QLocale(locale_name()))
         calendar.setFirstDayOfWeek(Qt.DayOfWeek.Monday)
         calendar.setVerticalHeaderFormat(QCalendarWidget.VerticalHeaderFormat.NoVerticalHeader)
         calendar.setMinimumDate(QDate(1, 1, 1))

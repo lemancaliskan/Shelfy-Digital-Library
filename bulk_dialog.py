@@ -1,6 +1,6 @@
 """Compact bulk actions dialog; one atomic write per operation."""
 from PySide6.QtWidgets import QDialog, QVBoxLayout, QFormLayout
-from modern_ui import tx, text, label, combo, dialog_footer
+from modern_ui import txf, tx, text, label, combo, dialog_footer
 
 
 class BulkDialog(QDialog):
@@ -10,7 +10,7 @@ class BulkDialog(QDialog):
         self.resize(450, 240)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 22, 24, 20)
-        layout.addWidget(label(tx(f'{count} kitap seçildi', f'{count} books selected'), 'dialogTitle'))
+        layout.addWidget(label(txf('{0} kitap seçildi', '{0} books selected', count), 'dialogTitle'))
         form = QFormLayout()
         unchanged = tx('Değiştirme', 'Leave unchanged')
         self.status = combo([(unchanged, '')] + [(text(k), k) for k in ('unread', 'in_progress', 'read')])
