@@ -1,4 +1,5 @@
 """Optional reading home, shelf view, and local command search."""
+from tooltip_security import safe_tooltip
 from datetime import date
 from PySide6.QtCore import Qt, QSize, QRect, QEvent, QTimer
 from PySide6.QtGui import QIcon
@@ -48,7 +49,7 @@ class HomeBookTile(QFrame):
         cover.setIconSize(size)
         cover.setFixedSize(size.width()+4, size.height()+4)
         cover.setAccessibleName(str(book.get('title') or ''))
-        cover.setToolTip(str(book.get('title') or ''))
+        cover.setToolTip(safe_tooltip(str(book.get('title') or '')))
         row.addWidget(cover, 0, Qt.AlignVCenter)
         info = QVBoxLayout()
         info.setSpacing(5 if active else 3)
@@ -124,7 +125,7 @@ def metric_button(app, key, caption, count, parent):
     tile = HomeMetricButton(format_book_count(count) if key == 'all' else f'{format_ui_integer(count)} {caption}', parent)
     tile.setObjectName('headerMetric')
     tile.setCursor(Qt.PointingHandCursor)
-    tile.setToolTip(caption)
+    tile.setToolTip(safe_tooltip(caption))
     tile.clicked.connect(lambda: app.select_metric(key))
     with_icon(tile, key, app.theme, size=14)
     tile.setCheckable(True)
@@ -512,13 +513,13 @@ class ShelfBookTile(QWidget):
         self.cover.setIconSize(self.COVER)
         self.cover.setFixedSize(self.COVER.width()+4, self.COVER.height()+4)
         self.cover.setAccessibleName(str(book.get('title') or ''))
-        self.cover.setToolTip('\n'.join(str(book.get(k) or '') for k in ('title','author')).strip())
+        self.cover.setToolTip(safe_tooltip('\n'.join(str(book.get(k) or '') for k in ('title','author')).strip()))
         self.cover.setContextMenuPolicy(Qt.CustomContextMenu)
         self.cover.customContextMenuRequested.connect(lambda p: app.book_menu(book, self.cover.mapToGlobal(p)))
         layout.addWidget(self.cover, 0, Qt.AlignHCenter)
         title = label('', 'shelfTitle')
         title.setText(title.fontMetrics().elidedText(str(book.get('title') or ''), Qt.ElideRight, 118))
-        title.setToolTip(str(book.get('title') or ''))
+        title.setToolTip(safe_tooltip(str(book.get('title') or '')))
         title.setAlignment(Qt.AlignHCenter | Qt.AlignVCenter)
         title.setFixedHeight(max(22, title.fontMetrics().height()+6))
         layout.addWidget(title)
@@ -747,7 +748,7 @@ class SearchDialog(QDialog):
         icons={'book':'all','author':'search','list':'collection','smart':'filter','series':'series'}
         for kind,name,sub,value in self.rows:
             item=QListWidgetItem(ui_icon(icons[kind],self.app.theme),f'{name}\n'+(' · '.join([sub,kinds[kind]]) if sub else kinds[kind]))
-            item.setToolTip(f'{name} · {sub or kinds[kind]}'); item.setSizeHint(QSize(0,52)); self.list.addItem(item)
+            item.setToolTip(safe_tooltip(f'{name} · {sub or kinds[kind]}')); item.setSizeHint(QSize(0,52)); self.list.addItem(item)
         if self.rows:
             self.list.setCurrentRow(0)
         self.open_btn.setEnabled(bool(self.rows))

@@ -1,4 +1,5 @@
 """Shelfy main window, navigation and library actions."""
+from tooltip_security import safe_tooltip
 import sys
 import os
 import uuid
@@ -262,7 +263,7 @@ class App(QMainWindow):
                     continue
                 caption = self.filter_widgets[key].currentText()
                 chip = button(f'{captions[key]}: {caption}  ×', lambda checked=False, k=key: self.remove_filter(k), 'filterChip')
-                chip.setToolTip(tx('Bu filtreyi kaldır', 'Remove this filter'))
+                chip.setToolTip(safe_tooltip(tx('Bu filtreyi kaldır', 'Remove this filter')))
                 self.chip_layout.addWidget(chip)
             self.chip_layout.addStretch(1)
             self.chip_scroll.setVisible(bool(active))
@@ -507,7 +508,7 @@ class App(QMainWindow):
             apply_palette(self.theme)
             self.setStyleSheet(stylesheet(self.theme))
             def tip(widget, value):
-                widget.setToolTip(value)
+                widget.setToolTip(safe_tooltip(value))
                 widget.setAccessibleName(value)
             def icon(widget, name, white=False):
                 widget.setIcon(ui_icon(name, self.theme, white))
@@ -572,10 +573,10 @@ class App(QMainWindow):
             self.search.setPlaceholderText(tx('Kütüphanende ara…', 'Search your library…'))
             self.search_action.setIcon(ui_icon('search', self.theme))
             self.search.setAccessibleName(text('search_placeholder'))
-            self.search.setToolTip(tx(
+            self.search.setToolTip(safe_tooltip(tx(
                 'Kitap, yazar, ISBN, seri, etiket, not ve alıntı ara (Ctrl+F)',
                 'Search titles, authors, ISBNs, series, tags, notes and quotes (Ctrl+F)'
-            ))
+            )))
             self.sort_combo.blockSignals(True)
             try:
                 for i in range(self.sort_combo.count()):
@@ -588,7 +589,7 @@ class App(QMainWindow):
             tip(self.grid_btn, tx('Kapak görünümü', 'Cover view'))
             icon(self.table_btn, 'table')
             tip(self.table_btn, tx('Tablo görünümü', 'Table view'))
-            self.table.horizontalHeader().setToolTip(tx('Sütunları seçmek için sağ tıklayın', 'Right-click to choose columns'))
+            self.table.horizontalHeader().setToolTip(safe_tooltip(tx('Sütunları seçmek için sağ tıklayın', 'Right-click to choose columns')))
             for key, name in filter_fields():
                 self.filter_labels[key].setText(name)
                 self.filter_widgets[key].setAccessibleName(name)
@@ -899,12 +900,12 @@ class App(QMainWindow):
                     vals[0] = f'#{series_number(b)} · {vals[0]}'
                 for c, v in enumerate(vals):
                     item = QTableWidgetItem(str(v or '—'))
-                    item.setToolTip(str(v or '—'))
+                    item.setToolTip(safe_tooltip(str(v or '—')))
                     if not loan_view and c == 3:
                         page, total, percent = progress_of(b)
                         detail = f'{page}/{total} · {percent}%' if total else (f'{percent}%' if b.get('reading_status') == 'read' else f'{page} {tx("sayfa", "pages")}' if page else '')
                         if detail:
-                            item.setToolTip(f'{v} · {detail}')
+                            item.setToolTip(safe_tooltip(f'{v} · {detail}'))
                     if c == 0:
                         if self.selecting:
                             item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
@@ -1486,7 +1487,7 @@ class App(QMainWindow):
         for name in self.db.get_custom_lists():
             w = QCheckBox(name)
             w.setObjectName('collectionCheck')
-            w.setToolTip(name)
+            w.setToolTip(safe_tooltip(name))
             w.setChecked(name in book.get('lists', []))
             checks[name] = w
             pl.addWidget(w)

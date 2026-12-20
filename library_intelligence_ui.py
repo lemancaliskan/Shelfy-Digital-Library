@@ -1,4 +1,5 @@
 """On-demand local discovery. No edits are performed by this dialog."""
+from tooltip_security import safe_tooltip
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QVBoxLayout, QHBoxLayout, QTreeWidget, QTreeWidgetItem, QHeaderView
 from translations import format_ui_integer, format_ui_decimal
@@ -131,7 +132,7 @@ class IntelligenceDialog(QDialog):
         self.tree.clear()
         for a,b,c,action in self.rows[start:end]:
             item = QTreeWidgetItem(self.tree,[a,b,c])
-            for i,value in enumerate((a,b,c)): item.setToolTip(i,value)
+            for i,value in enumerate((a,b,c)): item.setToolTip(i,safe_tooltip(value))
             item.setData(0,Qt.UserRole,action)
         self.range.setText(f'{format_ui_integer(start+1 if end else 0)}–{format_ui_integer(end)} / {format_ui_integer(len(self.rows))}')
         self.prev.setEnabled(start>0); self.next.setEnabled(end<len(self.rows))

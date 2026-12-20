@@ -2,14 +2,29 @@
 
 This document records major development milestones in Shelfy. Entries are ordered from newest to oldest. Earlier milestones are summarized from the documented development history; they are not necessarily individually tagged GitHub releases.
 
-## 3.7.1 — Security Hardening (validation candidate)
+## 3.7.2 — Security & Privacy Refinement (validation candidate)
+
+### Security and privacy
+- Extend private export, recovery, credential and development-report ignore rules.
+- Validate known persisted record types and reject malformed active/deleted records, journals, reading sessions and goals before replacing live data.
+- Share bounded JSON parsing; reject duplicate keys, excessive depth, invalid Unicode and non-finite numeric values.
+- Escape dynamic Qt tooltips and share local-path/reparse-point checks across sensitive persistence and maintenance operations.
+- Bound cover download caller wait and the number of outstanding workers; late results cannot publish a cover.
+- Pin GitHub Actions commits and both Qt wheel packages with published SHA-256 hashes.
+- Add 22 regression tests (21 non-Qt, one Qt); update the strict gate to 272 tests.
+
+### Compatibility
+- No new end-user features, external services, dependencies, schema migration or visual redesign. Retains the 12 languages and supported legacy data representations. Invalid or linked storage requires recovery using a trusted local copy; no automatic destructive repair.
+- Windows/Qt, hash-verified installation, manual workflows and CI validation are pending for 3.7.2.
+
+## 3.7.1 — Security Hardening (source published)
 
 ### Security
 - Require HTTPS on port 443 for cover URLs, reject credentials and local/private/special-use destinations, revalidate redirects and pin each connection to a checked IP while preserving TLS hostname verification.
 - Bound new raster cover imports and existing cover rendering; block network/device paths and unsupported image formats before decoding.
 - Tighten ZIP/ZIP64 archive directory, metadata and entry limits; reject non-regular, encrypted and unsupported compression entries and duplicate JSON keys.
 - Update the Qt dependency to 6.12.1 and the release gate to Python 3.14.11 or newer.
-- Add 20 security regression tests, including two Qt tests; Windows validation is still pending.
+- Add 20 security regression tests, including two Qt tests; The reported Windows validation passed all 250 tests and the dependency audit reported no known vulnerabilities.
 
 ### Compatibility
 - Existing schema and UI identity are unchanged. Unsupported legacy cover files are retained, not decoded. No automatic data deletion, encryption migration or online service was introduced.

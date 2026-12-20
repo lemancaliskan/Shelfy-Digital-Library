@@ -3,7 +3,7 @@ import re
 import unicodedata
 from functools import lru_cache
 
-APP_VERSION = '3.7.1'
+APP_VERSION = '3.7.2'
 SCHEMA_VERSION = 5
 
 

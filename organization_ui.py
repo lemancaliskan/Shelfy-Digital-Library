@@ -1,4 +1,5 @@
 """Dedicated local collection and series index pages."""
+from tooltip_security import safe_tooltip
 from translations import format_book_count
 from PySide6.QtCore import Qt, QSize
 from PySide6.QtWidgets import (QWidget, QFrame, QVBoxLayout, QHBoxLayout, QGridLayout,
@@ -249,7 +250,7 @@ class OrganizationPage(QWidget):
         title.setObjectName('organizationTitle')
         title.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         title.setAccessibleName(name)
-        title.setToolTip(name)
+        title.setToolTip(safe_tooltip(name))
         info.addWidget(title)
         if collection:
             n = len(books)

@@ -1,4 +1,5 @@
 """Book details and personal reading journal."""
+from tooltip_security import safe_tooltip
 from copy import deepcopy
 from datetime import date
 from PySide6.QtCore import Qt, QSize
@@ -43,7 +44,7 @@ class JournalEditor(QWidget):
             page = entry.get('page')
             self.items.addItem((f'{tx("Sayfa", "Page")} {page} · ' if self.quotes and page else '') + (value[:150] + '…' if len(value) > 150 else value))
         for i, entry in enumerate(self.entries):
-            self.items.item(i).setToolTip(str(entry.get('text', '')))
+            self.items.item(i).setToolTip(safe_tooltip(str(entry.get('text', ''))))
 
     def edit(self, index):
         if index >= len(self.entries):
@@ -115,7 +116,7 @@ class BookDetails(QDialog):
         title_row.setSpacing(8)
         title = label(book.get('title') or text('no_title'), 'detailTitle', True)
         title.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        title.setToolTip(title.text())
+        title.setToolTip(safe_tooltip(title.text()))
         title_row.addWidget(title, 1)
         more = with_icon(button('', role='detailMore', tip=tx('Kitap işlemleri', 'Book actions')),
                          'more', parent.theme, size=18)
@@ -134,7 +135,7 @@ class BookDetails(QDialog):
         if author:
             author_link = button(author, lambda: self.navigate(parent.author_from_book, book), 'detailAuthor')
             author_link.setAutoDefault(False)
-            author_link.setToolTip(author)
+            author_link.setToolTip(safe_tooltip(author))
             author_link.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
             info.addWidget(author_link)
         fmt = format_caption(reading_of(book)['format'])
@@ -218,7 +219,7 @@ class BookDetails(QDialog):
             if book.get(key):
                 link = button(f'{name}: {book[key]}', lambda checked=False, k=key: self.navigate(parent.filter_from_book, book, k), 'detailAuthor')
                 link.setAutoDefault(False)
-                link.setToolTip(str(book[key]))
+                link.setToolTip(safe_tooltip(str(book[key])))
                 link.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
                 metadata.addWidget(link)
         if metadata.count():

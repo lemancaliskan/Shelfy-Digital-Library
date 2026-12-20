@@ -1,4 +1,6 @@
 """Internal collection drag/drop and table column preferences."""
+from tooltip_security import safe_tooltip
+from safe_json import parse_json
 import json
 from PySide6.QtCore import Qt, QMimeData, QTimer, QObject, QEvent
 from PySide6.QtGui import QDrag
@@ -62,7 +64,7 @@ class CollectionDropButton(QPushButton):
         self.app, self.name = app, name
         self.setObjectName('nav')
         self.setCursor(Qt.PointingHandCursor)
-        self.setToolTip(name or tx('Kitabı buraya bırakıp koleksiyon seç', 'Drop books here to choose a collection'))
+        self.setToolTip(safe_tooltip(name or tx('Kitabı buraya bırakıp koleksiyon seç', 'Drop books here to choose a collection')))
         self.setAccessibleName(name or tx('Koleksiyonlar', 'Collections'))
         self.setAcceptDrops(True)
         self.clicked.connect(lambda: app.select_scope('list', name) if name is not None else app.open_collections())
@@ -71,7 +73,7 @@ class CollectionDropButton(QPushButton):
         if event.source() is None or not event.mimeData().hasFormat(MIME):
             return []
         try:
-            payload = json.loads(bytes(event.mimeData().data(MIME)))
+            payload = parse_json(bytes(event.mimeData().data(MIME)), limit=4*1024**2)
             ids = payload['ids']
             if payload['token'] == self.app.drag_token and isinstance(ids, list) and all(isinstance(x, str) for x in ids):
                 return ids
@@ -166,7 +168,7 @@ class LibraryTable(QTableWidget):
         widths = [240, 160, 130, 130, 110, 120]
         self._widths = widths.copy()
         try:
-            saved = json.loads(self.app.settings.value('table_columns/'+scope, '{}'))
+            saved = parse_json(self.app.settings.value('table_columns/'+scope, '{}').encode('utf-8'), limit=16*1024)
             self._fit_enabled = saved.get('fit', True) is not False
             for c in range(6):
                 self.setColumnHidden(c, False)
@@ -174,7 +176,7 @@ class LibraryTable(QTableWidget):
                 self._widths[c] = max(56, min(1200, int(width or widths[c])))
                 self.setColumnWidth(c, self._widths[c])
                 self.setColumnHidden(c, c != 0 and c in saved.get('hidden', []))
-        except (ValueError, TypeError, IndexError, AttributeError):
+        except (ValueError, TypeError, IndexError, AttributeError, KeyError):
             self._widths = widths.copy()
             for c, width in enumerate(widths):
                 self.setColumnHidden(c, False)

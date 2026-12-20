@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <strong>v3.7.1 · Security Hardening (validation candidate)</strong><br />
+  <strong>v3.7.2 · Security &amp; Privacy Refinement (validation candidate)</strong><br />
   Python 3.14 (recommended) · PySide6 / Qt · MIT License
 </p>
 
@@ -144,12 +144,21 @@ Across these milestones, automated regression tests were expanded to cover libra
 - **Personal journal:** pinned notes, favorite quotes, export tools, translator and edition metadata, and expanded reading summaries.
 - **Interface & quality:** unified summary styling, compact recent-book sections, improved dialog spacing, scrollbar refinements, and automated regression coverage.
 
+### v3.7.2 — Security & Privacy Refinement
+
+- Validate known book, journal, reading-session and goal fields before publishing or restoring a library, preserving supported legacy representations and unknown JSON fields.
+- Share bounded UTF-8 JSON parsing across primary storage, recovery, archive metadata and cleanup; reject duplicate keys, excessive nesting, invalid Unicode and non-finite numbers.
+- Treat dynamic Qt tooltip text literally. Apply common local-path checks to sensitive library, backup and cover maintenance operations, including Windows reparse-point checks.
+- Bound cover download caller wait and concurrent workers; a timed-out worker cannot publish a late cover. OS DNS and socket calls can outlive the caller.
+- Extend Git ignore rules for local exports, backups and credentials. Pin CI actions to full commit SHAs and verify the hashes of both Qt wheel packages on fresh installation.
+- Add 22 security regression tests. Windows validation, hash-verified install, native GUI checks and CI remain required for this candidate. Schema 5 and the existing interface and 12 languages are retained.
+
 ### v3.7.1 — Security Hardening
 
 - HTTPS-only user-triggered cover downloads, checked public IPs for each redirect and standard TLS certificate validation.
 - Bounded raster cover imports and display; SVG and other unsupported cover types are not passed to the image decoder. Existing unsupported cover files are retained and displayed with a placeholder.
 - Stricter JSON and ZIP parsing, archive entry and central-directory limits, and duplicate-key rejection.
-- PySide6 Essentials 6.12.1, updated Python 3.14 environment, and additional security regression tests. Windows and CI validation of the updated runtime are pending.
+- PySide6 Essentials 6.12.1, updated Python 3.14 environment, and additional security regression tests. The reported Windows run passed 250/250 tests and the dependency scan reported no known vulnerabilities. CI and manual acceptance are separate.
 - Set `SHELFY_OFFLINE=1` before launching Shelfy to disable its cover download operation. The optional external GitHub link still opens your browser.
 
 ### v3.7.0 — Final Refinement
@@ -183,7 +192,7 @@ Windows and Linux CI, native-language review, real-device accessibility and perf
 - PySide6 Essentials, installed from [`requirements.txt`](requirements.txt)
 - Windows or Linux (the automated test workflow targets both; desktop appearance may vary by platform)
 
-The current setup runs from source; a standalone installer is not required for these instructions. For existing installations, back up your data and recreate the project virtual environment with the updated Python interpreter. Do not reuse the old Python 3.11 virtual environment. See [Security notes](SECURITY.md) for limits and the optional dependency audit.
+The current setup runs from source; a standalone installer is not required for these instructions. For existing installations, back up your data. A working Python 3.14.11 / Qt 6.12.1 environment can be retained for this update. Recreate old Python 3.11 environments using an updated Python interpreter. Fresh installs from the requirements file verify SHA-256 wheel hashes; an already installed package is not reverified by a normal pip install. See [Security notes](SECURITY.md) for limits and the optional dependency audit.
 
 ### 1. Clone the repository
 
@@ -294,7 +303,7 @@ QT_QPA_PLATFORM=offscreen .venv/bin/python -m unittest discover -s tests -v
 
 ### Release validation
 
-Run from the project root using the installed project virtual environment. The gate rejects missing or mismatched Qt dependencies, catalog errors, fewer than 250 tests, test failures, and skipped tests. It uses temporary fixtures, not your live library. The gate alone does not certify a release.
+Run from the project root using the installed project virtual environment. The gate rejects missing or mismatched Qt dependencies, catalog errors, fewer than 272 tests, test failures, and skipped tests. It uses temporary fixtures, not your live library. The gate alone does not certify a release.
 
 ```bash
 # Windows (Git Bash)

@@ -1,14 +1,17 @@
 """Bounded cover I/O. Network requests are explicit, HTTPS and public-address only."""
 import http.client
+import io
+import threading
+import queue
 import ipaddress
 import os
 import re
 import socket
 import ssl
-import stat
 import struct
 import time
 from pathlib import Path
+from filesystem_security import checked_path
 from urllib.parse import urlsplit, urljoin, quote
 
 MAX_COVER_BYTES = 12 * 1024**2
@@ -17,6 +20,7 @@ MAX_PIXELS = 30_000_000
 MAX_DIMENSION = 16384
 MAX_REDIRECTS = 4
 NETWORK_TIMEOUT = 30
+_DOWNLOAD_SLOTS = threading.BoundedSemaphore(2)
 
 
 def is_remote_source(value):
@@ -24,26 +28,7 @@ def is_remote_source(value):
 
 
 def local_cover_path(value):
-    """Reject network/device paths before performing a filesystem operation."""
-    raw = os.fspath(value)
-    normalized = raw.replace('\\', '/')
-    if (not raw or any(ord(c) < 32 for c in raw) or normalized.startswith('//') or
-            ':' in normalized[2 if re.match(r'^[A-Za-z]:/', normalized) else 0:]):
-        raise ValueError('Choose a local image file, not a network or device path.')
-    path = Path(raw).absolute()
-    if os.name == 'nt':
-        import ctypes
-        # Reject mapped network drives as well as explicit UNC paths.
-        if ctypes.windll.kernel32.GetDriveTypeW(str(path.anchor)) not in (2, 3, 5, 6):
-            raise ValueError('Choose an image on a local drive.')
-    # Do not traverse symlinks or Windows reparse points in cover paths.
-    for part in reversed((path, *path.parents)):
-        info = part.lstat()
-        if stat.S_ISLNK(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400:
-            raise ValueError('Linked cover paths are not supported.')
-    if not stat.S_ISREG(info.st_mode):
-        raise ValueError('Choose a regular image file.')
-    return path
+    return checked_path(value, kind='file')
 
 
 def image_format(header):
@@ -175,11 +160,12 @@ class PublicHTTPSConnection(http.client.HTTPSConnection):
             raise
 
 
-def fetch_cover(url, output, *, user_agent):
+def _fetch_cover(url, output, *, user_agent, deadline):
     if os.environ.get('SHELFY_OFFLINE', '').lower() in ('1', 'true', 'yes'):
         raise ValueError('Cover downloads are disabled in offline mode.')
-    deadline = time.monotonic() + NETWORK_TIMEOUT
     for hop in range(MAX_REDIRECTS + 1):
+        if time.monotonic() >= deadline:
+            raise TimeoutError('Cover download timed out.')
         parts, host = parse_https(url)
         addresses = resolve_public(host)
         remaining = deadline - time.monotonic()
@@ -211,6 +197,8 @@ def fetch_cover(url, output, *, user_agent):
                     if time.monotonic() >= deadline:
                         raise TimeoutError('Cover download timed out.')
                     chunk = response.read1(65536)
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError('Cover download timed out.')
                     if not chunk:
                         if length is not None and total != int(length):
                             raise ValueError('Incomplete cover download.')
@@ -222,3 +210,45 @@ def fetch_cover(url, output, *, user_agent):
         finally:
             connection.close()
     raise ValueError('Too many cover redirects.')
+
+
+def fetch_cover(url, output, *, user_agent):
+    """Bound caller wait even if OS DNS or a slow HTTP header blocks.
+
+    A timed-out daemon worker owns only its bounded in-memory buffer and cannot
+    publish a cover. At most two workers can be outstanding; socket operations
+    may outlive the caller until OS/network timeout. No new connection is made
+    after the deadline check. This is not forced cancellation of OS DNS.
+    """
+    if os.environ.get('SHELFY_OFFLINE', '').lower() in ('1', 'true', 'yes'):
+        raise ValueError('Cover downloads are disabled in offline mode.')
+    deadline = time.monotonic() + NETWORK_TIMEOUT
+    slots = _DOWNLOAD_SLOTS
+    if not slots.acquire(blocking=False):
+        raise TimeoutError('Cover downloads are busy; try again later.')
+    result = queue.Queue(maxsize=1)
+
+    def work():
+        try:
+            with io.BytesIO() as buffer:
+                _fetch_cover(url, buffer, user_agent=user_agent, deadline=deadline)
+                result.put((buffer.getvalue(), None))
+        except Exception as exc:
+            result.put((None, exc))
+        finally:
+            slots.release()
+
+    try:
+        threading.Thread(target=work, name='Shelfy-cover-download', daemon=True).start()
+    except BaseException:
+        slots.release()
+        raise
+    try:
+        payload, error = result.get(timeout=max(0, deadline - time.monotonic()))
+    except queue.Empty as exc:
+        raise TimeoutError('Cover download timed out.') from exc
+    if error is not None:
+        raise error
+    if time.monotonic() >= deadline:
+        raise TimeoutError('Cover download timed out.')
+    output.write(payload)

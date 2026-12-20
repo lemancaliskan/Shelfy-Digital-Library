@@ -1,4 +1,5 @@
 """Cover rendering and responsive library cards."""
+from tooltip_security import safe_tooltip
 from pathlib import Path
 import hashlib
 import stat as stat_module
@@ -171,7 +172,7 @@ class BookCard(QWidget):
         self.title = button('', lambda: self.open_or_select(open_book, self.book), 'bookTitleButton', book.get('title') or text('no_title'))
         lay.addWidget(self.title)
         self.author = label('', 'muted')
-        self.author.setToolTip(book.get('author', ''))
+        self.author.setToolTip(safe_tooltip(book.get('author', '')))
         lay.addWidget(self.author)
         self.rating_label = label('', 'cardRating')
         # Attach before setVisible(): a parentless label would become a window.
@@ -268,7 +269,7 @@ class BookCard(QWidget):
             with QSignalBlocker(self.select_check):
                 self.select_check.setChecked(selected)
         if changed:
-            self.author.setToolTip(str(book.get('author') or ''))
+            self.author.setToolTip(safe_tooltip(str(book.get('author') or '')))
             self.cover.setAccessibleName(str(book.get('title') or text('no_title')))
             if rating_changed:
                 self.update_rating()
@@ -314,7 +315,7 @@ class BookCard(QWidget):
     def update_rating(self):
         value = rating_of(self.book)
         self.rating_label.setVisible(value > 0 and self.mode != "minimal")
-        self.rating_label.setToolTip(rating_caption(value))
+        self.rating_label.setToolTip(safe_tooltip(rating_caption(value)))
         self.rating_label.setAccessibleName(rating_caption(value))
         if value:
             self.rating_label.setPixmap(star_strip(value, self.theme, size=13))
@@ -351,12 +352,12 @@ class BookCard(QWidget):
         tip = tx('Kitabı seç', 'Select book') if self.selection_callback is not None else tx('Kitap detaylarını aç', 'Open book details')
         if self.selection_callback is not None:
             self.select_check.setAccessibleName(tip)
-        self.cover.setToolTip(tip)
+        self.cover.setToolTip(safe_tooltip(tip))
         self.cover.setAccessibleName(f"{self.book.get('title') or text('no_title')} · {tip}")
         if self.more is not None:
             self.more.setIcon(ui_icon('more', theme))
             tip = tx('Kitap işlemleri', 'Book actions')
-            self.more.setToolTip(tip)
+            self.more.setToolTip(safe_tooltip(tip))
             self.more.setAccessibleName(tip)
         width = self._width or CARD_WIDTH
         self._width = 0
@@ -408,7 +409,7 @@ class BookCard(QWidget):
             from organization import series_number
             if series_number(self.book):
                 full = f'#{series_number(self.book)} · {full}'
-        self.title.setToolTip(full)
+        self.title.setToolTip(safe_tooltip(full))
         self.title.setAccessibleName(full)
         self.title.ensurePolished()
         fm = self.title.fontMetrics()

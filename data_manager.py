@@ -9,8 +9,11 @@ import tempfile
 from pathlib import Path
 from reading_features import apply_reading, reading_of
 from cover_security import is_remote_source, local_cover_path, bounded_copy, validate_raster, fetch_cover
-from atomic_io import MAX_JSON_BYTES, unique_json_object
-from atomic_io import copy_atomic, sync_directory, replace_synced, reject_json_constant
+from atomic_io import MAX_JSON_BYTES
+from safe_json import read_json, check_json_tree
+from filesystem_security import checked_path
+from record_validation import validate_book_fields, validate_goals
+from atomic_io import copy_atomic, sync_directory, replace_synced
 from collection_features import LOAN_STATES, ownership_of, ownership_changes, loan_of, overdue, preview_catalog
 from library_features import APP_VERSION, SCHEMA_VERSION, canonical, isbn_key, rating_of, smart_matches, validate_rules, metadata_changes, tags_of, search_key, journal_entries
 
@@ -145,6 +148,9 @@ class JSONManager:
         self.db_path = os.path.join(self.data_folder, 'library.json')
         self.covers_folder = os.path.join(self.data_folder, 'covers')
 
+        checked_path(self.covers_folder, kind="dir", missing=True)
+        checked_path(self.db_path, kind="file", missing=True)
+        checked_path(Path(self.data_folder)/"backups", kind="dir", missing=True)
         os.makedirs(self.covers_folder, exist_ok=True)
 
         if not os.path.exists(self.db_path) and not (
@@ -157,21 +163,12 @@ class JSONManager:
 
     def _snapshot(self):
         # Internal read-only snapshot. Never expose it to external callers.
-        stat = os.stat(self.db_path)
+        stat = checked_path(self.db_path, kind="file").stat()
         signature = (stat.st_mtime_ns, stat.st_size, stat.st_ino, stat.st_ctime_ns)
         if self._cache is not None and signature == self._cache_signature:
             return self._cache
-        if stat.st_size > MAX_JSON_BYTES:
-            raise ValueError('Library JSON exceeds the size limit.')
-        with open(self.db_path, 'rb') as f:
-            raw = f.read(MAX_JSON_BYTES + 1)
-        if len(raw) > MAX_JSON_BYTES:
-            raise ValueError('Library JSON exceeds the size limit.')
-        try:
-            data = json.loads(raw.decode('utf-8-sig'), parse_constant=reject_json_constant, object_pairs_hook=unique_json_object)
-        except RecursionError as exc:
-            raise ValueError('Library JSON nesting exceeds the limit.') from exc
-        data = self.validate_data(data)
+        data = read_json(self.db_path)
+        data = self.validate_data(data, tree_checked=True)
         self._cache, self._cache_signature = data, signature
         return data
 
@@ -183,7 +180,9 @@ class JSONManager:
         return copy.deepcopy(self._snapshot())
 
     @staticmethod
-    def validate_data(data):
+    def validate_data(data, *, tree_checked=False):
+        if not tree_checked:
+            check_json_tree(data)
         if not isinstance(data, dict) or not isinstance(data.get('books'), list) or not isinstance(data.get('custom_lists', []), list):
             raise ValueError('Invalid library.json. Restore a valid backup before continuing.')
         if any(not isinstance(book, dict) for book in data['books']):
@@ -218,8 +217,8 @@ class JSONManager:
             reading_of(book)
             ownership_of(book)
             loan_of(book)
-        if not isinstance(data.get('reading_goals', {}), dict):
-            raise ValueError('Invalid reading goals.')
+            validate_book_fields(book)
+        validate_goals(data.get('reading_goals', {}))
         data.setdefault('reading_goals', {})
         data.setdefault('custom_lists', [])
         data.setdefault('smart_collections', [])
@@ -232,6 +231,8 @@ class JSONManager:
     def _save_data(self, data, *, restoring=False):
         data = self.validate_data(dict(data, schema_version=SCHEMA_VERSION))
         # Atomic replace and previous-version backup in the same directory.
+        checked_path(self.data_folder, kind="dir", missing=True)
+        checked_path(self.db_path, kind="file", missing=True)
         os.makedirs(self.data_folder, exist_ok=True)
         fd, temp = tempfile.mkstemp(dir=self.data_folder, suffix='.tmp')
         try:
@@ -604,6 +605,7 @@ class JSONManager:
         if is_remote_source(source):
             return self._download_cover(source, book_id)
         source = local_cover_path(source)
+        checked_path(self.covers_folder, kind="dir")
         fd, temp = tempfile.mkstemp(dir=self.covers_folder, suffix='.tmp')
         try:
             with os.fdopen(fd, 'wb') as output, source.open('rb') as incoming:
@@ -691,6 +693,7 @@ def managed_cover_filename(book_id, extension):
 
 
 def download_cover_file(url, folder, book_id):
+    checked_path(folder, kind="dir")
     fd, tmp = tempfile.mkstemp(dir=folder, suffix='.tmp')
     try:
         with os.fdopen(fd, 'wb') as output:

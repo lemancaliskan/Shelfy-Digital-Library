@@ -1,4 +1,5 @@
 """Build the library sidebar, header, filters and result views."""
+from tooltip_security import safe_tooltip
 from PySide6.QtCore import Qt, QSize
 from PySide6.QtGui import QPixmap, QShortcut, QKeySequence
 from PySide6.QtWidgets import (QWidget, QFrame, QVBoxLayout, QHBoxLayout, QGridLayout,
@@ -229,7 +230,7 @@ def build_toolbar(self, ml):
     self.search_action = self.search.addAction(ui_icon('search', self.theme), QLineEdit.LeadingPosition)
     self.search.setClearButtonEnabled(True)
     self.search.setAccessibleName(text('search_placeholder'))
-    self.search.setToolTip(tx('Kitap, yazar, ISBN, seri, etiket, not ve alıntı ara (Ctrl+F)', 'Search titles, authors, ISBNs, series, tags, notes and quotes (Ctrl+F)'))
+    self.search.setToolTip(safe_tooltip(tx('Kitap, yazar, ISBN, seri, etiket, not ve alıntı ara (Ctrl+F)', 'Search titles, authors, ISBNs, series, tags, notes and quotes (Ctrl+F)')))
     self.search.textChanged.connect(self.search_changed)
     toolbar.addWidget(self.search, 1)
     self.sort_combo = combo([(text(k), k) for k in (*SORT_KEYS, 'sort_series')])
@@ -447,7 +448,7 @@ def build_results(self, ml):
     self.table.horizontalHeader().setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
     self.table.verticalHeader().hide()
     self.table.verticalHeader().setDefaultSectionSize(52)
-    self.table.horizontalHeader().setToolTip(tx('Sütunları seçmek için sağ tıklayın', 'Right-click to choose columns'))
+    self.table.horizontalHeader().setToolTip(safe_tooltip(tx('Sütunları seçmek için sağ tıklayın', 'Right-click to choose columns')))
     self.table.setIconSize(QSize(28, 40))
     self.table.cellDoubleClicked.connect(lambda r, c: self.open_book(self.shown[r]) if not self.selecting else None)
     self.table.itemChanged.connect(self.table_selection_changed)

@@ -1,4 +1,5 @@
 """Theme-aware language picker anchored to the sidebar footer."""
+from tooltip_security import safe_tooltip
 from PySide6.QtCore import QPoint, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap, QGuiApplication
 from PySide6.QtWidgets import (QAbstractItemView, QDialog, QFrame, QListWidget,
@@ -80,7 +81,7 @@ class LanguageMenu(QDialog):
             item = QListWidgetItem(check if active else blank, name)
             item.setData(Qt.ItemDataRole.UserRole, code)
             item.setSizeHint(QSize(0, self.row_height))
-            item.setToolTip(name)
+            item.setToolTip(safe_tooltip(name))
             if active:
                 font = item.font()
                 font.setBold(True)

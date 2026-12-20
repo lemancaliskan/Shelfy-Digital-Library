@@ -1,4 +1,5 @@
 """Optional reading date input with a localized calendar and ISO storage."""
+from tooltip_security import safe_tooltip
 from translations import locale_name, date_placeholder, format_ui_date
 from datetime import date
 
@@ -25,12 +26,12 @@ class DateInput(QLineEdit):
         self.calendar_action = self.addAction(ui_icon('calendar', theme), QLineEdit.ActionPosition.TrailingPosition)
         self.calendar_action.setText(tx('Takvim aç', 'Open calendar'))
         calendar_hint = tx('Takvimden tarih seç', 'Choose a date from the calendar') + ' (Alt+Down)'
-        self.calendar_action.setToolTip(calendar_hint)
+        self.calendar_action.setToolTip(safe_tooltip(calendar_hint))
         self.setAccessibleDescription(calendar_hint)
         self.calendar_action.triggered.connect(self.open_calendar)
         self.clear_action = self.addAction(ui_icon('close', theme), QLineEdit.ActionPosition.TrailingPosition)
         self.clear_action.setText(tx('Tarihi temizle', 'Clear date'))
-        self.clear_action.setToolTip(self.clear_action.text())
+        self.clear_action.setToolTip(safe_tooltip(self.clear_action.text()))
         self.clear_action.triggered.connect(self.clear)
         self.textChanged.connect(self.update_actions)
         self.update_actions()
@@ -81,7 +82,7 @@ class DateInput(QLineEdit):
             control = calendar.findChild(QToolButton, name)
             if control is not None:
                 control.setAccessibleName(caption)
-                control.setToolTip(caption)
+                control.setToolTip(safe_tooltip(caption))
                 control.setArrowType(Qt.ArrowType.NoArrow)
                 control.setIcon(QIcon(chevron.transformed(QTransform().rotate(angle), Qt.TransformationMode.SmoothTransformation)))
         selected = QDate.fromString(self.date_text(), Qt.DateFormat.ISODate)

@@ -10,7 +10,7 @@ import unittest
 from localization_audit import audit_catalogs
 from library_features import APP_VERSION
 
-MIN_TESTS = 250
+MIN_TESTS = 272
 QT_VERSION = '6.12.1'
 ROOT = Path(__file__).resolve().parent
 
@@ -35,7 +35,7 @@ def main():
             versions[name] = None
         if versions[name] != QT_VERSION:
             problems.append(f'{name}: expected {QT_VERSION}, found {versions[name]}')
-    if APP_VERSION != '3.7.1':
+    if APP_VERSION != '3.7.2':
         problems.append(f'Unexpected candidate version: {APP_VERSION}')
     if not problems:
         try:

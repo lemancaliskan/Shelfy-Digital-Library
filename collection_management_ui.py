@@ -1,4 +1,5 @@
 """Collection management controls and reviewed CSV import."""
+from tooltip_security import safe_tooltip
 from pathlib import Path
 from translations import format_ui_date
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, QLineEdit,
@@ -131,7 +132,7 @@ class CatalogPreview(QDialog):
         for i, row in enumerate(rows[:500]):
             for col, value in enumerate(row):
                 item = QTableWidgetItem(str(value))
-                item.setToolTip(str(value))
+                item.setToolTip(safe_tooltip(str(value)))
                 table.setItem(i, col, item)
         root.addWidget(table, 1)
         if len(rows) > 500:

@@ -1,4 +1,5 @@
 """Shared Qt controls, menus and localized dialog helpers."""
+from tooltip_security import safe_tooltip
 from PySide6.QtCore import Qt, QSize, QPoint, QRect, QEvent
 from PySide6.QtGui import QIcon, QPalette, QGuiApplication
 from PySide6.QtWidgets import QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QComboBox, QFrame, QListView, QApplication, QSizePolicy
@@ -102,7 +103,7 @@ class ElidedLabel(QLabel):
 
     def setText(self, value):
         self.full_text = str(value or '')
-        self.setToolTip(self.full_text)
+        self.setToolTip(safe_tooltip(self.full_text))
         self.setAccessibleName(self.full_text)
         self._fit_text()
 
@@ -224,7 +225,7 @@ def button(value, callback=None, role='', tip=None):
     if callback:
         w.clicked.connect(callback)
     if tip:
-        w.setToolTip(tip)
+        w.setToolTip(safe_tooltip(tip))
         w.setAccessibleName(tip)
     return w
 

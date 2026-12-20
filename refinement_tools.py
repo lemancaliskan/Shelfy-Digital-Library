@@ -2,11 +2,11 @@
 from pathlib import Path
 from types import SimpleNamespace
 from datetime import datetime
-import json
 import re
 import uuid
 from backup_manager import cover_names
-from atomic_io import reject_json_constant
+from safe_json import read_json
+from filesystem_security import checked_path, regular_local_file
 from library_features import canonical, tags_of
 
 
@@ -39,18 +39,17 @@ MANAGED = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 
 def unused_covers(db):
     """Fail closed on unreadable recovery data. Never consider unknown files."""
-    root = Path(db.data_folder)
+    root = checked_path(db.data_folder, kind="dir")
+    checked_path(root/"backups", kind="dir", missing=True)
     keep = {n.casefold() for n in cover_names(db._load_data())}
     recovery = set(root.glob('library.json*.bak')) | set((root/'backups').glob('*.json'))
     for path in recovery:
-        if path.is_symlink() or not path.is_file():
-            raise ValueError('Unsafe recovery file; cleanup cancelled.')
-        data = db.validate_data(json.loads(path.read_text(encoding='utf-8-sig'), parse_constant=reject_json_constant))
+        data = db.validate_data(read_json(path), tree_checked=True)
         keep.update(n.casefold() for n in cover_names(data))
-    folder = Path(db.covers_folder)
+    folder = checked_path(db.covers_folder, kind="dir")
     if folder.is_symlink() or folder.resolve().parent != root.resolve():
         raise ValueError('Unsafe cover folder.')
-    return sorted(p for p in folder.iterdir() if not p.is_symlink() and p.is_file()
+    return sorted(p for p in folder.iterdir() if regular_local_file(p)
                   and MANAGED.fullmatch(p.name) and p.name.casefold() not in keep)
 
 
@@ -61,14 +60,13 @@ def quarantine_covers(db, approved):
     if not paths:
         return None, 0
     parent = Path(db.data_folder)/'unused-covers'
-    if parent.is_symlink():
-        raise ValueError('Unsafe quarantine folder.')
+    checked_path(parent, kind="dir", missing=True)
     target = parent / f'{datetime.now():%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:8]}'
     target.mkdir(parents=True, exist_ok=False)
     moved = []
     try:
         for path in paths:
-            path.rename(target/path.name)
+            checked_path(path, kind="file").rename(checked_path(target/path.name, kind="file", missing=True))
             moved.append(path)
     except OSError:
         for path in reversed(moved):

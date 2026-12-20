@@ -3,6 +3,7 @@ import os
 import shutil
 import tempfile
 from pathlib import Path
+from filesystem_security import checked_path
 
 
 def sync_directory(folder):
@@ -25,6 +26,8 @@ def sync_directory(folder):
 
 def replace_synced(source, destination):
     """Flush a closed temporary file, atomically replace, sync its directory."""
+    source = checked_path(source, kind='file')
+    destination = checked_path(destination, kind='file', missing=True)
     with open(source, 'r+b') as stream:
         os.fsync(stream.fileno())
     os.replace(source, destination)
@@ -33,7 +36,8 @@ def replace_synced(source, destination):
 
 def copy_atomic(source, destination):
     """Copy to a sibling temporary file; leave existing destination on failure."""
-    destination = Path(destination)
+    source = checked_path(source, kind='file')
+    destination = checked_path(destination, kind='file', missing=True)
     fd, temp = tempfile.mkstemp(dir=destination.parent, prefix='.shelfy-', suffix='.tmp')
     os.close(fd)
     try:
