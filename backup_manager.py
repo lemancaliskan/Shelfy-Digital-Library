@@ -1,20 +1,34 @@
 """Verified, local library archives. Never extract untrusted ZIP paths."""
+from contextlib import nullcontext
 import hashlib
 import json
 import os
 import re
-import shutil
+import stat
+import struct
 import tempfile
 import uuid
 import zipfile
 import zlib
 from datetime import datetime
 from pathlib import Path
-from atomic_io import copy_atomic, replace_synced, reject_json_constant
+from atomic_io import copy_atomic, replace_synced, reject_json_constant, unique_json_object, MAX_JSON_BYTES
+from cover_security import MAX_LEGACY_COVER_BYTES
 
 MAX_TOTAL = 4 * 1024**3
-MAX_JSON = 64 * 1024**2
+MAX_JSON = MAX_JSON_BYTES
+MAX_ENTRIES = 100000
+MAX_CENTRAL_DIRECTORY = 64 * 1024**2
+MAX_MANIFEST = 16 * 1024**2
+MAX_ARCHIVE_BYTES = MAX_TOTAL + MAX_JSON + MAX_MANIFEST + 128 * 1024**2
 AUTO_NAME = re.compile(r'auto-\d{8}-\d{6}-[a-f0-9]{8}\.zip')
+
+
+def parse_json(raw):
+    try:
+        return json.loads(raw, parse_constant=reject_json_constant, object_pairs_hook=unique_json_object)
+    except RecursionError as exc:
+        raise ValueError('Archive JSON nesting exceeds the limit.') from exc
 
 
 def digest(path):
@@ -33,7 +47,7 @@ def cover_name(value):
     name = value.replace('\\', '/').rsplit('/', 1)[-1]
     if (not name or name in ('.', '..') or name.endswith((' ', '.')) or
             any(c in name for c in '<>:"/\\|?*') or any(ord(c) < 32 for c in name) or
-            name.split('.')[0].upper() in {'CON', 'PRN', 'AUX', 'NUL', *(f'COM{i}' for i in range(1, 10)), *(f'LPT{i}' for i in range(1, 10))}):
+            name.split('.')[0].rstrip(' ').upper() in {'CON', 'PRN', 'AUX', 'NUL', 'CONIN$', 'CONOUT$', *(f'COM{i}' for i in '123456789¹²³'), *(f'LPT{i}' for i in '123456789¹²³')}):
         raise ValueError('Unsafe cover filename.')
     return name
 
@@ -71,13 +85,19 @@ def make_backup(db, destination):
                 if not path.is_file() or path.is_symlink():
                     manifest['missing_covers'].append(name)
                     continue
-                total += path.stat().st_size
+                size = path.stat().st_size
+                if size > MAX_LEGACY_COVER_BYTES:
+                    raise ValueError('Existing cover exceeds archive entry limit; original retained.')
+                total += size
                 if total > MAX_TOTAL:
                     raise ValueError('Library exceeds archive size limit.')
                 key = 'covers/' + name
                 manifest['files'][key] = digest(path)
                 archive.write(path, key)
-            archive.writestr('manifest.json', json.dumps(manifest, ensure_ascii=False))
+            manifest_payload = json.dumps(manifest, ensure_ascii=False).encode('utf-8')
+            if len(manifest_payload) > MAX_MANIFEST:
+                raise ValueError('Backup manifest exceeds size limit.')
+            archive.writestr('manifest.json', manifest_payload)
         # Verify the complete archive before replacing an existing backup.
         read_backup(db, temp, None)
         replace_synced(temp, destination)
@@ -86,51 +106,110 @@ def make_backup(db, destination):
         Path(temp).unlink(missing_ok=True)
 
 
+def preflight_zip(source):
+    """Bound central directory allocation before ZipFile loads its entries.
+
+    The archive format written by Shelfy is a single-disk ZIP/ZIP64 archive.
+    Reject trailing data and malformed end records rather than guessing offsets.
+    """
+    with open(source, 'rb') as stream:
+        size = stream.seek(0, 2)
+        if size > MAX_ARCHIVE_BYTES:
+            raise ValueError('Compressed archive exceeds size limit.')
+        tail_size = min(size, 65557)
+        stream.seek(size - tail_size)
+        tail = stream.read(tail_size)
+        pos = tail.rfind(b'PK\x05\x06')
+        if pos < 0 or len(tail) - pos < 22:
+            raise ValueError('Invalid archive end record.')
+        _, disk, start_disk, disk_count, count, central_size, offset, comment = struct.unpack_from('<4s4H2IH', tail, pos)
+        eocd = size - tail_size + pos
+        if pos + 22 + comment != len(tail) or disk or start_disk or disk_count != count:
+            raise ValueError('Unsupported archive end record.')
+        # Python emits ZIP64 when the central directory exceeds its 2 GiB
+        # threshold, or the entry count exceeds the classic ZIP limit.
+        stream.seek(max(0, eocd - 20))
+        locator = stream.read(20)
+        if locator[:4] == b'PK\x06\x07':
+            _, zip_disk, zip_offset, disks = struct.unpack('<4sIQI', locator)
+            if zip_disk or disks != 1 or zip_offset + 56 > eocd - 20:
+                raise ValueError('Invalid ZIP64 locator.')
+            stream.seek(zip_offset)
+            record = stream.read(56)
+            if len(record) != 56:
+                raise ValueError('Invalid ZIP64 record.')
+            sig, record_size, _, _, disk, start_disk, disk_count, count, central_size, offset = struct.unpack('<4sQ2H2I4Q', record)
+            if sig != b'PK\x06\x06' or record_size < 44 or zip_offset + 12 + record_size != eocd - 20 or disk or start_disk or disk_count != count:
+                raise ValueError('Invalid ZIP64 end record.')
+            eocd = zip_offset
+        elif central_size == 0xffffffff or offset == 0xffffffff:
+            raise ValueError('Missing ZIP64 end record.')
+        if count > MAX_ENTRIES or central_size > MAX_CENTRAL_DIRECTORY or offset + central_size != eocd:
+            raise ValueError('Archive directory exceeds limits or is inconsistent.')
+        return count
+
+
 def read_backup(db, source, stage):
     stage = Path(stage) if stage is not None else None
     if stage is not None:
         stage.mkdir(parents=True, exist_ok=True)
+    expected_entries = preflight_zip(source)
     with zipfile.ZipFile(source) as archive:
         entries = archive.infolist()
         names = [entry.filename for entry in entries]
-        if len(names) != len(set(n.casefold() for n in names)) or len(names) > 100000:
+        if len(names) != expected_entries or len(names) != len(set(n.casefold() for n in names)) or len(names) > MAX_ENTRIES:
             raise ValueError('Invalid or duplicate archive entries.')
-        if sum(entry.file_size for entry in entries) > MAX_TOTAL + MAX_JSON:
+        if sum(entry.file_size for entry in entries) > MAX_TOTAL + MAX_MANIFEST:
             raise ValueError('Archive exceeds size limit.')
         for entry in entries:
             name = entry.filename
+            mode = (entry.external_attr >> 16) & 0xffff
+            if (entry.orig_filename != name or entry.is_dir() or entry.flag_bits & 1 or
+                    stat.S_IFMT(mode) not in (0, stat.S_IFREG) or
+                    entry.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)):
+                raise ValueError('Unsupported archive entry type or compression.')
             if name not in ('library.json', 'manifest.json'):
                 if not name.startswith('covers/') or name != 'covers/' + str(cover_name(name)):
                     raise ValueError('Unexpected archive entry.')
-            elif entry.file_size > MAX_JSON:
+                if entry.file_size > MAX_LEGACY_COVER_BYTES:
+                    raise ValueError('Archive cover exceeds entry size limit.')
+            elif entry.file_size > (MAX_MANIFEST if name == 'manifest.json' else MAX_JSON):
                 raise ValueError('Archive metadata exceeds size limit.')
-        manifest = json.loads(archive.read('manifest.json'), parse_constant=reject_json_constant)
+        manifest = parse_json(archive.read('manifest.json'))
         if not isinstance(manifest, dict) or manifest.get('format') != 1 or not isinstance(manifest.get('files'), dict):
             raise ValueError('Unsupported backup format.')
         files = manifest['files']
-        if set(names) != set(files) | {'manifest.json'} or 'library.json' not in files:
+        if ('manifest.json' in files or set(names) != set(files) | {'manifest.json'} or 'library.json' not in files or
+                any(not isinstance(h, str) or not re.fullmatch(r'[0-9a-f]{64}', h) for h in files.values())):
             raise ValueError('Backup manifest does not match archive.')
-        data = db.validate_data(json.loads(archive.read('library.json'), parse_constant=reject_json_constant))
+        data = db.validate_data(parse_json(archive.read('library.json')))
         missing = manifest.get('missing_covers', [])
         if not isinstance(missing, list) or any(not isinstance(n, str) or cover_name(n) != n for n in missing):
             raise ValueError('Invalid missing cover list.')
         required = cover_names(data)
         archived = {n[7:] for n in files if n.startswith('covers/')}
-        if archived & set(missing) or archived | set(missing) != required:
+        if (len(missing) != len(set(n.casefold() for n in missing)) or
+                len(required) != len(set(n.casefold() for n in required)) or
+                archived & set(missing) or archived | set(missing) != required):
             raise ValueError('Backup cover inventory does not match library.')
         for name, expected in files.items():
-            if stage is None:
-                checksum = hashlib.sha256()
-                with archive.open(name) as incoming:
-                    for chunk in iter(lambda: incoming.read(1024 * 1024), b''):
-                        checksum.update(chunk)
-                actual = checksum.hexdigest()
-            else:
-                target = stage / name
+            checksum = hashlib.sha256()
+            count = 0
+            limit = archive.getinfo(name).file_size
+            target = stage / name if stage is not None else None
+            if target is not None:
                 target.parent.mkdir(parents=True, exist_ok=True)
-                with archive.open(name) as incoming, target.open('wb') as output:
-                    shutil.copyfileobj(incoming, output, 1024 * 1024)
-                actual = digest(target)
+            with archive.open(name) as incoming, (target.open('xb') if target is not None else nullcontext(None)) as output:
+                for chunk in iter(lambda: incoming.read(1024 * 1024), b''):
+                    count += len(chunk)
+                    if count > limit:
+                        raise ValueError('Archive entry exceeds declared size.')
+                    checksum.update(chunk)
+                    if output is not None:
+                        output.write(chunk)
+            if count != limit:
+                raise ValueError('Archive entry size mismatch.')
+            actual = checksum.hexdigest()
             if actual != expected:
                 raise ValueError('Backup checksum mismatch.')
     return data, missing
@@ -222,7 +301,11 @@ def restore_json_backup(db, source):
     source = Path(source)
     if source.stat().st_size > MAX_JSON:
         raise ValueError('Library exceeds recovery size limit.')
-    data = db.validate_data(json.loads(source.read_text(encoding='utf-8-sig'), parse_constant=reject_json_constant))
+    with source.open('rb') as stream:
+        raw = stream.read(MAX_JSON + 1)
+    if len(raw) > MAX_JSON:
+        raise ValueError('Library exceeds recovery size limit.')
+    data = db.validate_data(parse_json(raw))
     root = Path(db.data_folder)
     folder = root / 'backups'
     folder.mkdir(parents=True, exist_ok=True)

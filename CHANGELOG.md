@@ -2,7 +2,19 @@
 
 This document records major development milestones in Shelfy. Entries are ordered from newest to oldest. Earlier milestones are summarized from the documented development history; they are not necessarily individually tagged GitHub releases.
 
-## 3.7.0 — Final Refinement (release candidate; not yet published)
+## 3.7.1 — Security Hardening (validation candidate)
+
+### Security
+- Require HTTPS on port 443 for cover URLs, reject credentials and local/private/special-use destinations, revalidate redirects and pin each connection to a checked IP while preserving TLS hostname verification.
+- Bound new raster cover imports and existing cover rendering; block network/device paths and unsupported image formats before decoding.
+- Tighten ZIP/ZIP64 archive directory, metadata and entry limits; reject non-regular, encrypted and unsupported compression entries and duplicate JSON keys.
+- Update the Qt dependency to 6.12.1 and the release gate to Python 3.14.11 or newer.
+- Add 20 security regression tests, including two Qt tests; Windows validation is still pending.
+
+### Compatibility
+- Existing schema and UI identity are unchanged. Unsupported legacy cover files are retained, not decoded. No automatic data deletion, encryption migration or online service was introduced.
+
+## 3.7.0 — Final Refinement (source published)
 
 ### Added
 - Local reading recommendations, related books, series analysis, reading profile, earlier unread books and smart-collection suggestions.

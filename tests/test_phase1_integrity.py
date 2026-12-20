@@ -1,5 +1,6 @@
 """Phase 1 failure injection; all libraries and covers are synthetic and temporary."""
 import errno
+from benchmarks.phase2_fixture import png_cover
 import json
 import os
 import threading
@@ -26,7 +27,7 @@ class Phase1IntegrityTests(TestCase):
         self.primary = Path(self.db.db_path)
         self.covers = Path(self.db.covers_folder)
         self.source = self.root / 'source.png'
-        self.source.write_bytes(b'synthetic original cover')
+        self.source.write_bytes(png_cover(4, 16, 24))
 
     def add(self, title='First', cover=None, **kwargs):
         self.db.add_book(title, 'Author', '', '', '', '', '', '', True, 'unread',
@@ -167,7 +168,7 @@ class Phase1IntegrityTests(TestCase):
             return original()
         snapshot._load_data = paused
         replacement = self.root/'replacement.png'
-        replacement.write_bytes(b'new cover bytes')
+        replacement.write_bytes(png_cover(5, 16, 24))
         with ThreadPoolExecutor(max_workers=1) as pool:
             future = pool.submit(automatic_backup, snapshot, now=datetime(2026,1,1,12))
             try:

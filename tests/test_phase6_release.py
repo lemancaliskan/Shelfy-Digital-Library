@@ -11,7 +11,7 @@ from benchmarks.phase2_fixture import png_cover
 from data_manager import JSONManager
 from library_intelligence import recommendations, related_books, reading_profile, collection_suggestions, earlier_unread, series_context
 from library_health import audit_library
-from release_validate import suite_passed
+from release_validate import suite_passed, MIN_TESTS
 
 
 class ReleaseTests(unittest.TestCase):
@@ -80,7 +80,7 @@ class ReleaseTests(unittest.TestCase):
 
     def test_gate_rejects_skipped_failed_and_expected_failure_tests(self):
         result = unittest.TestResult()
-        result.testsRun = 230
+        result.testsRun = MIN_TESTS
         self.assertTrue(suite_passed(result))
         for attr in ('skipped', 'errors', 'failures', 'expectedFailures', 'unexpectedSuccesses'):
             with self.subTest(attr=attr):
@@ -90,7 +90,7 @@ class ReleaseTests(unittest.TestCase):
 
     def test_gate_rejects_incomplete_discovery(self):
         result = unittest.TestResult()
-        result.testsRun = 229
+        result.testsRun = MIN_TESTS - 1
         self.assertFalse(suite_passed(result))
-        result.testsRun = 230
+        result.testsRun = MIN_TESTS
         self.assertTrue(suite_passed(result))

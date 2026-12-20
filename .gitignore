@@ -3,6 +3,8 @@
 
 # Python environments
 .venv/
+.venv-security/
+.security-audit/
 venv/
 env/
 bin/
@@ -66,3 +68,6 @@ output/
 .DS_Store
 Thumbs.db
 Desktop.ini
+
+# Local PyInstaller specification
+/Shelfy.spec

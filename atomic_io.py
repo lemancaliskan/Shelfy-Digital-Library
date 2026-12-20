@@ -47,3 +47,14 @@ def copy_atomic(source, destination):
 def reject_json_constant(value):
     """Reject non-standard JSON numbers rather than silently retaining corrupt data."""
     raise ValueError(f'Invalid JSON numeric constant: {value}')
+
+
+MAX_JSON_BYTES = 64 * 1024**2
+
+def unique_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError('Duplicate JSON key.')
+        result[key] = value
+    return result

@@ -8,6 +8,8 @@ import sys
 import tempfile
 from pathlib import Path
 from reading_features import apply_reading, reading_of
+from cover_security import is_remote_source, local_cover_path, bounded_copy, validate_raster, fetch_cover
+from atomic_io import MAX_JSON_BYTES, unique_json_object
 from atomic_io import copy_atomic, sync_directory, replace_synced, reject_json_constant
 from collection_features import LOAN_STATES, ownership_of, ownership_changes, loan_of, overdue, preview_catalog
 from library_features import APP_VERSION, SCHEMA_VERSION, canonical, isbn_key, rating_of, smart_matches, validate_rules, metadata_changes, tags_of, search_key, journal_entries
@@ -159,8 +161,16 @@ class JSONManager:
         signature = (stat.st_mtime_ns, stat.st_size, stat.st_ino, stat.st_ctime_ns)
         if self._cache is not None and signature == self._cache_signature:
             return self._cache
-        with open(self.db_path, 'r', encoding='utf-8-sig') as f:
-            data = json.load(f, parse_constant=reject_json_constant)
+        if stat.st_size > MAX_JSON_BYTES:
+            raise ValueError('Library JSON exceeds the size limit.')
+        with open(self.db_path, 'rb') as f:
+            raw = f.read(MAX_JSON_BYTES + 1)
+        if len(raw) > MAX_JSON_BYTES:
+            raise ValueError('Library JSON exceeds the size limit.')
+        try:
+            data = json.loads(raw.decode('utf-8-sig'), parse_constant=reject_json_constant, object_pairs_hook=unique_json_object)
+        except RecursionError as exc:
+            raise ValueError('Library JSON nesting exceeds the limit.') from exc
         data = self.validate_data(data)
         self._cache, self._cache_signature = data, signature
         return data
@@ -228,6 +238,8 @@ class JSONManager:
             with os.fdopen(fd, 'w', encoding='utf-8') as f:
                 json.dump(data, f, indent=4, ensure_ascii=False, allow_nan=False)
                 f.flush()
+                if f.tell() > MAX_JSON_BYTES:
+                    raise ValueError('Library JSON exceeds the size limit.')
                 os.fsync(f.fileno())
             if os.path.exists(self.db_path) and not restoring:
                 previous = self._snapshot()
@@ -537,7 +549,7 @@ class JSONManager:
                         book['cover'] = 'default'
                     elif requested_cover != old_cover:
                         old_abs = os.path.abspath(os.path.join(self.base_dir, old_cover or 'default'))
-                        new_abs = os.path.abspath(requested_cover) if os.path.exists(requested_cover) else requested_cover
+                        new_abs = requested_cover if is_remote_source(requested_cover) else os.path.abspath(local_cover_path(requested_cover))
                         if old_abs != new_abs:
                             self.validate_data(data)
                             created_cover = self._store_new_cover(requested_cover, book_id)
@@ -589,14 +601,20 @@ class JSONManager:
         """Create an immutable managed file, never derive a path from an unsafe ID."""
         if not source or source == 'default':
             return None
-        if source.startswith(('http://', 'https://')):
+        if is_remote_source(source):
             return self._download_cover(source, book_id)
-        if not os.path.exists(source):
-            return None
-        name = managed_cover_filename(book_id, os.path.splitext(source)[1])
-        destination = Path(self.covers_folder) / name
-        copy_atomic(source, destination)
-        return os.path.relpath(destination, self.base_dir)
+        source = local_cover_path(source)
+        fd, temp = tempfile.mkstemp(dir=self.covers_folder, suffix='.tmp')
+        try:
+            with os.fdopen(fd, 'wb') as output, source.open('rb') as incoming:
+                bounded_copy(incoming, output)
+            fmt, _ = validate_raster(temp)
+            extension = {b'jpeg': '.jpg', b'png': '.png', b'bmp': '.bmp', b'webp': '.webp'}[fmt]
+            destination = Path(self.covers_folder) / managed_cover_filename(book_id, extension)
+            replace_synced(temp, destination)
+            return os.path.relpath(destination, self.base_dir)
+        finally:
+            Path(temp).unlink(missing_ok=True)
 
     def _save_with_new_cover(self, data, created_cover):
         try:
@@ -673,38 +691,14 @@ def managed_cover_filename(book_id, extension):
 
 
 def download_cover_file(url, folder, book_id):
-    from urllib.request import urlopen, Request
-    from PySide6.QtGui import QImageReader
-    # TLS validation stays enabled; only user-triggered image downloads.
     fd, tmp = tempfile.mkstemp(dir=folder, suffix='.tmp')
     try:
-        with os.fdopen(fd, 'wb') as f:
-            with urlopen(Request(url, headers={'User-Agent': f'Shelfy/{APP_VERSION}'}), timeout=10) as response:
-                if not response.geturl().startswith(('http://', 'https://')):
-                    raise ValueError('Unsupported cover URL.')
-                size = 0
-                while True:
-                    chunk = response.read(65536)
-                    if not chunk:
-                        break
-                    size += len(chunk)
-                    if size > 12 * 1024 * 1024:
-                        raise ValueError('Cover image exceeds 12 MB.')
-                    f.write(chunk)
-        reader = QImageReader(tmp)
-        reader.setDecideFormatFromContent(True)
-        dimensions = reader.size()
-        if not dimensions.isValid() or dimensions.width() * dimensions.height() > 30_000_000:
-            raise ValueError('Invalid or oversized cover image.')
-        fmt = bytes(reader.format()).lower()
-        ext = {b'jpeg': '.jpg', b'jpg': '.jpg', b'png': '.png', b'webp': '.webp', b'bmp': '.bmp'}.get(fmt)
-        if not ext or reader.read().isNull():
-            raise ValueError('Unsupported or damaged cover image.')
-        del reader
+        with os.fdopen(fd, 'wb') as output:
+            fetch_cover(url, output, user_agent=f'Shelfy/{APP_VERSION}')
+        fmt, _ = validate_raster(tmp)
+        ext = {b'jpeg': '.jpg', b'png': '.png', b'webp': '.webp', b'bmp': '.bmp'}[fmt]
         dest = os.path.join(folder, managed_cover_filename(book_id, ext))
         replace_synced(tmp, dest)
         return dest
     finally:
-        if os.path.exists(tmp):
-            os.remove(tmp)
-
+        Path(tmp).unlink(missing_ok=True)

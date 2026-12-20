@@ -1,5 +1,6 @@
 """Regression checks for 3.6.1; use only synthetic files in a temp directory."""
 from pathlib import Path
+from benchmarks.phase2_fixture import png_cover
 from tempfile import TemporaryDirectory
 from unittest import TestCase, mock
 from data_manager import JSONManager, filter_books
@@ -51,7 +52,7 @@ class RefinementToolsTests(TestCase):
 
     def test_cleanup_preserves_live_deleted_recovery_and_unknown_files(self):
         source = Path(self.temp.name)/'sample.png'
-        source.write_bytes(b'fake image fixture')
+        source.write_bytes(png_cover(7, 16, 24))
         a = self.add('Live', cover_path=str(source))
         b = self.add('Deleted', cover_path=str(source))
         self.db.delete_book(b['id'])
@@ -70,7 +71,7 @@ class RefinementToolsTests(TestCase):
 
     def test_cleanup_preserves_previous_json_cover_and_fails_closed(self):
         source = Path(self.temp.name)/'sample.png'
-        source.write_bytes(b'old image')
+        source.write_bytes(png_cover(8, 16, 24))
         a = self.add('Book', cover_path=str(source))
         previous = Path(self.db.covers_folder)/Path(a['cover']).name
         self.db.update_book(a['id'], {'cover':'default'})

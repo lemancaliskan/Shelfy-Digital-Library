@@ -10,8 +10,8 @@ import unittest
 from localization_audit import audit_catalogs
 from library_features import APP_VERSION
 
-MIN_TESTS = 230
-QT_VERSION = '6.10.3'
+MIN_TESTS = 250
+QT_VERSION = '6.12.1'
 ROOT = Path(__file__).resolve().parent
 
 
@@ -26,6 +26,8 @@ def main():
     audit = audit_catalogs()
     versions = {}
     problems = list(audit['errors'])
+    if sys.version_info < (3, 14, 11):
+        problems.append('Use an updated Python 3.14 release (at least 3.14.11) for the security release gate.')
     for name in ('PySide6-Essentials', 'shiboken6'):
         try:
             versions[name] = metadata.version(name)
@@ -33,7 +35,7 @@ def main():
             versions[name] = None
         if versions[name] != QT_VERSION:
             problems.append(f'{name}: expected {QT_VERSION}, found {versions[name]}')
-    if APP_VERSION != '3.7.0':
+    if APP_VERSION != '3.7.1':
         problems.append(f'Unexpected candidate version: {APP_VERSION}')
     if not problems:
         try:

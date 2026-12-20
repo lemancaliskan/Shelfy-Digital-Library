@@ -1,5 +1,6 @@
 """Regression tests for schema compatibility, recovery and new library rules."""
 import json
+from benchmarks.phase2_fixture import png_cover
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, mock
@@ -42,7 +43,7 @@ class ExperienceTests(TestCase):
 
     def test_restore_full_book_after_restart(self):
         cover = Path(self.folder.name) / 'cover.png'
-        cover.write_bytes(b'cover-test')
+        cover.write_bytes(png_cover(6, 16, 24))
         book_id = self.add('A', cover_path=str(cover), rating=5, summary='summary', review='review', notes=[{'text': 'note'}], quotes=[{'text': 'quote', 'page': 4}])
         self.db.add_custom_list('Mine')
         self.db.update_book(book_id, {'lists': ['Mine'], 'is_favorite': True})

@@ -3,12 +3,13 @@ from pathlib import Path
 import hashlib
 import stat as stat_module
 from PySide6.QtCore import Qt, QSize, QRectF, QVariantAnimation, QEasingCurve, QSignalBlocker
-from PySide6.QtGui import QColor, QFont, QIcon, QImageReader, QPainter, QPen, QPixmap, QPainterPath, QPixmapCache
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen, QPixmap, QPainterPath, QPixmapCache
 from PySide6.QtWidgets import QCheckBox, QWidget, QFrame, QVBoxLayout, QHBoxLayout, QGraphicsDropShadowEffect
 from assets_manager import ACCENT_COLOR
 from theme import PALETTES
 from modern_ui import tx, text, button, label, with_icon, ui_icon
 from library_features import rating_of
+from cover_security import local_cover_path, validate_raster, MAX_LEGACY_COVER_BYTES
 from rating_stars import star_strip, rating_caption
 from reading_features import progress_of, reading_of
 from reading_ui import format_caption, progress_bar
@@ -23,10 +24,9 @@ STATUS_COLORS = {
 
 def cover_revision(book):
     path = book.get('cover') or ''
-    local = bool(path and path != 'default' and not str(path).startswith(('http://', 'https://')))
     try:
-        stat = Path(path).stat() if local else None
-    except OSError:
+        stat = local_cover_path(path).stat() if path and path != 'default' else None
+    except (OSError, ValueError, TypeError):
         stat = None
     return (path, stat.st_mtime_ns if stat else None, stat.st_size if stat else None,
             stat.st_ctime_ns if stat else None, bool(stat and stat_module.S_ISREG(stat.st_mode)))
@@ -48,12 +48,10 @@ def cover_pixmap(book, size, theme, *, revision=None):
     target.fill(Qt.transparent)
     image = None
     if revision[-1]:
-        reader = QImageReader(str(path))
-        reader.setAutoTransform(True)
-        original = reader.size()
-        if original.isValid():
-            reader.setScaledSize(original.scaled(QSize(size.width()*2, size.height()*2), Qt.KeepAspectRatio))
-        image = reader.read()
+        try:
+            _, image = validate_raster(path, limit=MAX_LEGACY_COVER_BYTES, target_size=size)
+        except (OSError, ValueError, TypeError):
+            pass  # Retain the original file, show the standard placeholder.
     painter = QPainter(target)
     painter.setRenderHint(QPainter.Antialiasing)
     w, h = size.width(), size.height()

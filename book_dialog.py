@@ -3,6 +3,7 @@ from pathlib import Path
 import tempfile
 import uuid
 from data_manager import download_cover_file
+from cover_security import is_remote_source, local_cover_path, parse_https, MAX_PIXELS, MAX_DIMENSION
 from PySide6.QtCore import QSize, QTemporaryDir, Qt
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QGridLayout, QFormLayout,
     QApplication, QLabel, QLineEdit, QComboBox, QFileDialog, QScrollArea, QWidget, QFrame, QSizePolicy, QSpinBox, QInputDialog)
@@ -310,7 +311,11 @@ class BookDialog(QDialog):
     def dropEvent(self, event):
         for url in event.mimeData().urls():
             path = Path(url.toLocalFile())
-            if url.isLocalFile() and path.is_file() and path.suffix.lower() in ('.jpg', '.jpeg', '.png', '.webp', '.bmp'):
+            if url.isLocalFile() and path.suffix.lower() in ('.jpg', '.jpeg', '.png', '.webp', '.bmp'):
+                try:
+                    local_cover_path(path)
+                except (OSError, ValueError):
+                    continue
                 self.cover.setText(str(path))
                 event.acceptProposedAction()
                 return
@@ -319,6 +324,9 @@ class BookDialog(QDialog):
         image = QApplication.clipboard().image()
         if image.isNull():
             localized_notice(self, text('warning'), tx('Panoda görsel yok.', 'No image in clipboard.'))
+            return
+        if (image.width() * image.height() > MAX_PIXELS or max(image.width(), image.height()) > MAX_DIMENSION):
+            localized_notice(self, text('error'), tx('Görsel kaydedilemedi.', 'Unable to save image.'))
             return
         if self.cover_temp is None:
             self.cover_temp = QTemporaryDir()
@@ -378,15 +386,21 @@ class BookDialog(QDialog):
         reading = reading_of(self.book)
         if self.is_template or reading['format'] != self.format.currentData() or reading['total_pages'] != self.pages.value():
             d['reading_update'] = {'format': self.format.currentData(), 'total_pages': self.pages.value()}
-        if d['cover'] != 'default' and not d['cover'].startswith(('https://', 'http://')) and not Path(d['cover']).is_file():
-            localized_notice(self, text('warning'), tx('Kapak dosyası bulunamadı.', 'Cover file not found.'))
-            return
+        if d['cover'] != 'default':
+            try:
+                if is_remote_source(d['cover']):
+                    parse_https(d['cover'])
+                else:
+                    local_cover_path(d['cover'])
+            except (OSError, ValueError) as exc:
+                localized_notice(self, text('warning'), str(exc))
+                return
         if not valid_isbn(d['isbn']) and not confirm_delete(self, text('warning'), tx('ISBN geçerli görünmüyor. Yine de kaydedilsin mi?', 'ISBN appears invalid. Save anyway?'), tx('Yine de kaydet', 'Save anyway')):
             return
         matches = duplicates(self.parent_app.db.get_all_books(), d, self.book.get('id'))
         if matches and not confirm_delete(self, tx('Benzer kitap', 'Possible duplicate'), tx('Aynı ISBN veya kitap adı ve yazar mevcut. Yine de kaydedilsin mi?', 'A matching ISBN or title and author exists. Save anyway?'), tx('Yine de kaydet', 'Save anyway')):
             return
-        if d['cover'].startswith(('https://', 'http://')):
+        if is_remote_source(d['cover']):
             if self.parent_app.jobs.busy:
                 self.add_another = False
                 localized_notice(self, text('warning'), tx('Yerel işlem devam ediyor. Tekrar dene.', 'A local operation is running. Try again.'))

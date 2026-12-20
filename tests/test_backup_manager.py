@@ -1,5 +1,6 @@
 """Library backup, restore, migration and snapshot regression tests."""
 import json
+from benchmarks.phase2_fixture import png_cover
 import zipfile
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -25,7 +26,7 @@ class BackupTests(TestCase):
 
     def test_complete_restore_and_undo(self):
         cover = self.root / 'cover.png'
-        cover.write_bytes(b'cover contents')
+        cover.write_bytes(png_cover(1, 16, 24))
         ident = self.add(cover=str(cover))
         self.db.add_custom_list('My books')
         self.db.update_book(ident, {'lists': ['My books'], 'summary': 'Summary', 'review': 'Review'})
@@ -44,11 +45,11 @@ class BackupTests(TestCase):
         self.assertEqual(book['rating'], 4)
         self.assertEqual(book['review'], 'Review')
         self.assertEqual(book['lists'], ['My books'])
-        self.assertEqual(Path(book['cover']).read_bytes(), b'cover contents')
+        self.assertEqual(Path(book['cover']).read_bytes(), png_cover(1, 16, 24))
 
     def test_cover_collision_preserves_existing_file(self):
         cover = self.root / 'cover.png'
-        cover.write_bytes(b'original')
+        cover.write_bytes(png_cover(2, 16, 24))
         self.add(cover=str(cover))
         existing = Path(self.db.get_books_for_display()[0]['cover'])
         make_backup(self.db, self.archive)
@@ -57,7 +58,7 @@ class BackupTests(TestCase):
         restored = Path(self.db.get_books_for_display()[0]['cover'])
         self.assertNotEqual(existing, restored)
         self.assertEqual(existing.read_bytes(), b'changed')
-        self.assertEqual(restored.read_bytes(), b'original')
+        self.assertEqual(restored.read_bytes(), png_cover(2, 16, 24))
 
     def test_invalid_checksum_does_not_modify_library(self):
         self.add()
@@ -107,7 +108,7 @@ class BackupTests(TestCase):
 
     def test_missing_cover_reported(self):
         cover = self.root / 'cover.png'
-        cover.write_bytes(b'cover')
+        cover.write_bytes(png_cover(3, 16, 24))
         self.add(cover=str(cover))
         path = Path(self.db.get_books_for_display()[0]['cover'])
         path.unlink()

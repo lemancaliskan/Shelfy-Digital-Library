@@ -10,8 +10,8 @@
 </p>
 
 <p align="center">
-  <strong>v3.7.0 · Final Refinement (release candidate)</strong><br />
-  Python 3.11 (recommended) · PySide6 / Qt · MIT License
+  <strong>v3.7.1 · Security Hardening (validation candidate)</strong><br />
+  Python 3.14 (recommended) · PySide6 / Qt · MIT License
 </p>
 
 <p align="center">
@@ -144,6 +144,14 @@ Across these milestones, automated regression tests were expanded to cover libra
 - **Personal journal:** pinned notes, favorite quotes, export tools, translator and edition metadata, and expanded reading summaries.
 - **Interface & quality:** unified summary styling, compact recent-book sections, improved dialog spacing, scrollbar refinements, and automated regression coverage.
 
+### v3.7.1 — Security Hardening
+
+- HTTPS-only user-triggered cover downloads, checked public IPs for each redirect and standard TLS certificate validation.
+- Bounded raster cover imports and display; SVG and other unsupported cover types are not passed to the image decoder. Existing unsupported cover files are retained and displayed with a placeholder.
+- Stricter JSON and ZIP parsing, archive entry and central-directory limits, and duplicate-key rejection.
+- PySide6 Essentials 6.12.1, updated Python 3.14 environment, and additional security regression tests. Windows and CI validation of the updated runtime are pending.
+- Set `SHELFY_OFFLINE=1` before launching Shelfy to disable its cover download operation. The optional external GitHub link still opens your browser.
+
 ### v3.7.0 — Final Refinement
 
 This validation candidate retains the existing library features, 12 languages and interface design while improving data protection, performance, discovery and accessibility.
@@ -170,12 +178,12 @@ Windows and Linux CI, native-language review, real-device accessibility and perf
 
 ### Requirements
 
-- Python **3.11** (recommended)
+- Python **3.14.11 or a newer 3.14 security/maintenance release** (recommended)
 - Git, if cloning the repository
 - PySide6 Essentials, installed from [`requirements.txt`](requirements.txt)
 - Windows or Linux (the automated test workflow targets both; desktop appearance may vary by platform)
 
-The current setup runs from source; a standalone installer is not required for these instructions.
+The current setup runs from source; a standalone installer is not required for these instructions. For existing installations, back up your data and recreate the project virtual environment with the updated Python interpreter. Do not reuse the old Python 3.11 virtual environment. See [Security notes](SECURITY.md) for limits and the optional dependency audit.
 
 ### 1. Clone the repository
 
@@ -218,7 +226,7 @@ Shelfy follows a local-first approach. In source mode, book records, covers and 
 
 - Core library management and reading features work offline.
 - No account, paid service, or API key is required. Shelfy does not collect telemetry.
-- Downloading a cover from a URL is an optional, user-initiated network operation.
+- Downloading a cover from a URL is an optional, user-initiated HTTPS network operation; the target server receives the normal network request. The `SHELFY_OFFLINE=1` environment variable disables this operation.
 - Local ZIP backups include library records, covers, notes, collections and reading history. CSV import/export is intended for data transfer, not as a substitute for a full backup.
 
 **Before updating or downgrading:** create a full ZIP backup from Settings → Data & privacy and keep a copy outside the project folder. Do not commit personal data, backups, local configuration or virtual environments.
@@ -286,7 +294,7 @@ QT_QPA_PLATFORM=offscreen .venv/bin/python -m unittest discover -s tests -v
 
 ### Release validation
 
-Run from the project root using the installed project virtual environment. The gate rejects missing or mismatched Qt dependencies, catalog errors, fewer than 230 tests, test failures, and skipped tests. It uses temporary fixtures, not your live library. The gate alone does not certify a release.
+Run from the project root using the installed project virtual environment. The gate rejects missing or mismatched Qt dependencies, catalog errors, fewer than 250 tests, test failures, and skipped tests. It uses temporary fixtures, not your live library. The gate alone does not certify a release.
 
 ```bash
 # Windows (Git Bash)
