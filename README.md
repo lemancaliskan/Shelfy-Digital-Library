@@ -162,7 +162,7 @@ This validation candidate retains the existing library features, 12 languages an
 
 **Phase 5 — Localization & accessibility:** structural catalog auditing across the existing 12 languages, locale-aware display, keyboard navigation, form labels, chart descriptions and selection/focus contrast.
 
-**Phase 6 — Release validation:** strict automated gate, portable backup/restore tests with real synthetic PNGs, expanded discovery benchmarks and a manual release checklist. See [CHANGELOG](CHANGELOG.md) and [RELEASE_VALIDATION](RELEASE_VALIDATION.md).
+**Phase 6 — Release validation:** strict automated gate, portable backup/restore tests with real synthetic PNGs, expanded discovery benchmarks. See [CHANGELOG](CHANGELOG.md) for the version history.
 
 Windows and Linux CI, native-language review, real-device accessibility and performance checks are required before treating the candidate as fully verified. Screenshots are from v3.6.3 and remain representative of the retained design.
 
@@ -297,7 +297,7 @@ unset QT_QPA_PLATFORM
 ./.venv/Scripts/python.exe benchmarks/benchmark_gui.py --books 1000 --stress-cycles 100
 ```
 
-On Linux use `.venv/bin/python` in place of `./.venv/Scripts/python.exe` and an available desktop Qt platform for GUI benchmarks. See [release checklist](RELEASE_VALIDATION.md) for manual checks, migration and publication conditions. Windows EXE/installer packaging is not part of this candidate.
+On Linux use `.venv/bin/python` in place of `./.venv/Scripts/python.exe` and an available desktop Qt platform for GUI benchmarks. Manual verification of real-world migration, backup and restore, accessibility, and CI results remains separate from the automated gate. Windows EXE/installer packaging is not part of this candidate.
 
 ## Project history
 
