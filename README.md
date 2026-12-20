@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <strong>v3.7.2 · Security &amp; Privacy Refinement (validation candidate)</strong><br />
+  <strong>v3.7.2 · Security &amp; Privacy Refinement </strong><br />
   Python 3.14 (recommended) · PySide6 / Qt · MIT License
 </p>
 
