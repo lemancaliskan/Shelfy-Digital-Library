@@ -71,3 +71,36 @@ Desktop.ini
 
 # Local PyInstaller specification
 /Shelfy.spec
+
+# Private library exports and backups
+/*.csv
+/*.zip
+/library.json*
+*.bak
+*.unverified
+/private-exports/
+/personal-backups/
+
+# Private certificates and credentials
+*.pem
+*.ppk
+*.kdbx
+
+# Local development and release reports
+/PHASE*_NOTES.md
+/RELEASE_VALIDATION.md
+
+# Additional private credentials
+*.crt
+*.cer
+*.jks
+*.keystore
+credentials.json
+secrets.json
+
+# Local backup and export directories
+/backups/
+/exports/
+
+# Notebook checkpoints
+.ipynb_checkpoints/
