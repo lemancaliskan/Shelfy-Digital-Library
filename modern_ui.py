@@ -1,10 +1,10 @@
 """Shared Qt controls, menus and localized dialog helpers."""
-from PySide6.QtCore import Qt, QSize, QPoint, QRect
+from PySide6.QtCore import Qt, QSize, QPoint, QRect, QEvent
 from PySide6.QtGui import QIcon, QPalette, QGuiApplication
-from PySide6.QtWidgets import QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QComboBox, QFrame, QListView, QApplication
+from PySide6.QtWidgets import QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QComboBox, QFrame, QListView, QApplication, QSizePolicy
 from translations import get_language, get_text, translate, translate_format
 from theme import ROOT
-from popup_geometry import menu_position
+from popup_geometry import menu_position, preferred_dialog_size, fit_window_rect
 
 
 def tx(tr, en):
@@ -50,6 +50,78 @@ def exec_action_menu(menu, anchor):
         (bounds.x(), bounds.y(), bounds.width(), bounds.height()),
     )
     return menu.exec(QPoint(x, y))
+
+
+def resize_dialog(dialog, width, height):
+    """Size a dialog for its parent monitor without changing its layout."""
+    parent = dialog.parentWidget()
+    screen = parent.screen() if parent is not None else dialog.screen()
+    if screen is not None:
+        area = screen.availableGeometry()
+        width, height = preferred_dialog_size((width, height), (area.width(), area.height()))
+    dialog.resize(width, height)
+
+
+def fit_normal_window(window):
+    """Recover partly or fully off-screen normal windows after monitor changes."""
+    if window.isMaximized() or window.isFullScreen() or window.isMinimized():
+        return
+    frame = window.frameGeometry()
+    screens = QGuiApplication.screens()
+    if not screens:
+        return
+    def overlap(screen):
+        r = screen.availableGeometry().intersected(frame)
+        return r.width() * r.height() if not r.isEmpty() else 0
+    screen = max(screens, key=overlap)
+    if not overlap(screen):
+        screen = QGuiApplication.primaryScreen() or screen
+    area = screen.availableGeometry()
+    extra_w = max(0, frame.width() - window.width())
+    extra_h = max(0, frame.height() - window.height())
+    minimum = window.minimumSize().expandedTo(window.minimumSizeHint())
+    x, y, w, h = fit_window_rect(
+        (frame.x(), frame.y(), frame.width(), frame.height()),
+        (area.x(), area.y(), area.width(), area.height()),
+        (minimum.width()+extra_w, minimum.height()+extra_h))
+    if (w, h) != (frame.width(), frame.height()):
+        window.resize(max(1, w-extra_w), max(1, h-extra_h))
+    if (x, y) != (frame.x(), frame.y()):
+        window.move(x, y)
+
+
+class ElidedLabel(QLabel):
+    """A stable one-line label; full text is retained for assistive technology."""
+    def __init__(self, value='', role='', parent=None):
+        super().__init__(parent)
+        self.full_text = ''
+        self.setObjectName(role)
+        self.setTextFormat(Qt.PlainText)
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.setText(value)
+
+    def setText(self, value):
+        self.full_text = str(value or '')
+        self.setToolTip(self.full_text)
+        self.setAccessibleName(self.full_text)
+        self._fit_text()
+
+    def _fit_text(self):
+        if not hasattr(self, 'full_text'):
+            return
+        display = self.fontMetrics().elidedText(self.full_text, Qt.ElideRight,
+                                               max(0, self.contentsRect().width()))
+        if display != super().text():
+            super().setText(display)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit_text()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange):
+            self._fit_text()
 
 
 def themed_scroll(scroll, content):

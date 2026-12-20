@@ -33,18 +33,30 @@ def discovery(books, collections, series, query, limit=100):
     if not terms:
         return []
     rows = []
+    limit = max(0, limit)
+    if not limit:
+        return rows
     def add(kind, title, subtitle, value):
-        if all(t in search_key(f'{title} {subtitle}') for t in terms):
+        haystack = search_key(f'{title} {subtitle}')
+        if all(t in haystack for t in terms):
             rows.append((kind, title, subtitle, value))
     for b in books:
         add('book', b.get('title',''), b.get('author',''), b['id'])
+        if len(rows) >= limit:
+            return rows
     authors = sorted({b.get('author') for b in books if b.get('author')}, key=canonical)
     for name in authors:
         add('author', name, '', name)
+        if len(rows) >= limit:
+            return rows
     for kind, name in collections:
         add(kind, name, '', name)
+        if len(rows) >= limit:
+            return rows
     for name in series:
         add('series', name, '', name)
+        if len(rows) >= limit:
+            return rows
     return rows[:limit]
 
 

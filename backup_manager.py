@@ -7,8 +7,10 @@ import shutil
 import tempfile
 import uuid
 import zipfile
+import zlib
 from datetime import datetime
 from pathlib import Path
+from atomic_io import copy_atomic, replace_synced, reject_json_constant
 
 MAX_TOTAL = 4 * 1024**3
 MAX_JSON = 64 * 1024**2
@@ -24,9 +26,11 @@ def digest(path):
 
 
 def cover_name(value):
-    if not value or value == 'default':
+    if value is None or value == '' or value == 'default':
         return None
-    name = str(value).replace('\\', '/').rsplit('/', 1)[-1]
+    if not isinstance(value, str):
+        raise ValueError('Invalid cover reference.')
+    name = value.replace('\\', '/').rsplit('/', 1)[-1]
     if (not name or name in ('.', '..') or name.endswith((' ', '.')) or
             any(c in name for c in '<>:"/\\|?*') or any(ord(c) < 32 for c in name) or
             name.split('.')[0].upper() in {'CON', 'PRN', 'AUX', 'NUL', *(f'COM{i}' for i in range(1, 10)), *(f'LPT{i}' for i in range(1, 10))}):
@@ -51,7 +55,7 @@ def make_backup(db, destination):
     if destination.suffix.lower() != '.zip' or (root in destination.parents and root / 'backups' not in destination.parents):
         raise ValueError('Choose a backup location outside the library files.')
     data = db._load_data()
-    payload = json.dumps(data, ensure_ascii=False, indent=2).encode('utf-8')
+    payload = json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False).encode('utf-8')
     if len(payload) > MAX_JSON:
         raise ValueError('Library exceeds archive size limit.')
     manifest = {'format': 1, 'files': {'library.json': hashlib.sha256(payload).hexdigest()}, 'missing_covers': []}
@@ -76,7 +80,7 @@ def make_backup(db, destination):
             archive.writestr('manifest.json', json.dumps(manifest, ensure_ascii=False))
         # Verify the complete archive before replacing an existing backup.
         read_backup(db, temp, None)
-        os.replace(temp, destination)
+        replace_synced(temp, destination)
         return manifest['missing_covers']
     finally:
         Path(temp).unlink(missing_ok=True)
@@ -100,13 +104,13 @@ def read_backup(db, source, stage):
                     raise ValueError('Unexpected archive entry.')
             elif entry.file_size > MAX_JSON:
                 raise ValueError('Archive metadata exceeds size limit.')
-        manifest = json.loads(archive.read('manifest.json'))
+        manifest = json.loads(archive.read('manifest.json'), parse_constant=reject_json_constant)
         if not isinstance(manifest, dict) or manifest.get('format') != 1 or not isinstance(manifest.get('files'), dict):
             raise ValueError('Unsupported backup format.')
         files = manifest['files']
         if set(names) != set(files) | {'manifest.json'} or 'library.json' not in files:
             raise ValueError('Backup manifest does not match archive.')
-        data = db.validate_data(json.loads(archive.read('library.json')))
+        data = db.validate_data(json.loads(archive.read('library.json'), parse_constant=reject_json_constant))
         missing = manifest.get('missing_covers', [])
         if not isinstance(missing, list) or any(not isinstance(n, str) or cover_name(n) != n for n in missing):
             raise ValueError('Invalid missing cover list.')
@@ -146,7 +150,7 @@ def restore_backup(db, source):
             recovery = recovery.with_suffix('.json')
             recovery.parent.mkdir(parents=True, exist_ok=True)
             if Path(db.db_path).exists():
-                shutil.copy2(db.db_path, recovery)
+                copy_atomic(db.db_path, recovery)
         else:
             make_backup(db, recovery)
         mapping = {}
@@ -159,7 +163,7 @@ def restore_backup(db, source):
                     target = target.with_name(f'{uuid.uuid4().hex}{target.suffix}')
                 if not target.exists():
                     created.append(target)
-                    shutil.copy2(incoming, target)
+                    copy_atomic(incoming, target)
                 mapping[name] = target.name
             for book in records(data):
                 name = cover_name(book.get('cover'))
@@ -180,12 +184,35 @@ def automatic_backup(db, keep=7, now=None):
     now = now or datetime.now()
     folder = Path(db.data_folder) / 'backups'
     folder.mkdir(parents=True, exist_ok=True)
-    existing = sorted(p for p in folder.iterdir() if p.is_file() and AUTO_NAME.fullmatch(p.name))
-    if any(p.name.startswith(f'auto-{now:%Y%m%d}-') for p in existing):
+    existing = sorted(p for p in folder.iterdir() if p.is_file() and not p.is_symlink() and AUTO_NAME.fullmatch(p.name))
+    # A damaged archive must not block today's automatic backup.
+    for path in reversed(existing):
+        if not path.name.startswith(f'auto-{now:%Y%m%d}-'):
+            continue
+        try:
+            read_backup(db, path, None)
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError, EOFError, zipfile.BadZipFile, zlib.error):
+            continue
         return None
     destination = folder / f'auto-{now:%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:8]}.zip'
     make_backup(db, destination)
-    for path in sorted(existing + [destination])[:-keep]:
+    # Retain *verified* archives rather than counting corrupt files against the quota.
+    # A temporarily unreadable archive is not evidence of corruption; leave it alone.
+    verified, damaged = [], []
+    for path in existing:
+        try:
+            read_backup(db, path, None)
+        except OSError:
+            continue
+        except (ValueError, KeyError, TypeError, RuntimeError, EOFError, zipfile.BadZipFile, zlib.error):
+            damaged.append(path)
+        else:
+            verified.append(path)
+    # Unverified archives can still contain recoverable bytes (or a newer schema).
+    # Remove them from the automatic rotation without destroying their contents.
+    for path in damaged:
+        path.rename(path.with_name(f'{path.name}.{uuid.uuid4().hex[:8]}.unverified'))
+    for path in verified[:max(0, len(verified) - keep + 1)]:
         path.unlink()
     return destination
 
@@ -195,13 +222,14 @@ def restore_json_backup(db, source):
     source = Path(source)
     if source.stat().st_size > MAX_JSON:
         raise ValueError('Library exceeds recovery size limit.')
-    data = db.validate_data(json.loads(source.read_text(encoding='utf-8-sig')))
+    data = db.validate_data(json.loads(source.read_text(encoding='utf-8-sig'), parse_constant=reject_json_constant))
     root = Path(db.data_folder)
     folder = root / 'backups'
     folder.mkdir(parents=True, exist_ok=True)
     recovery = folder / f'before-restore-{datetime.now():%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:8]}.json'
     if Path(db.db_path).exists():
-        shutil.copy2(db.db_path, recovery)
-    missing = sorted(name for name in cover_names(data) if not (Path(db.covers_folder) / name).is_file())
+        copy_atomic(db.db_path, recovery)
+    missing = sorted(name for name in cover_names(data)
+                     if not (Path(db.covers_folder) / name).is_file() or (Path(db.covers_folder) / name).is_symlink())
     db.replace_from_backup(data)
     return recovery, missing

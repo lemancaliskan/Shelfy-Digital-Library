@@ -1,8 +1,9 @@
 """Pure library rules shared by persistence and the interface."""
 import re
 import unicodedata
+from functools import lru_cache
 
-APP_VERSION = '3.6.3'
+APP_VERSION = '3.7.0'
 SCHEMA_VERSION = 5
 
 
@@ -11,8 +12,19 @@ def canonical(value):
     return ' '.join(value.split())
 
 
-def search_key(value):
+def _normalize_search(value):
+    if value.isascii():
+        return ' '.join(value.lower().split())
     return ''.join(c for c in unicodedata.normalize('NFKD', canonical(value)) if not unicodedata.combining(c))
+
+
+_cached_search_key = lru_cache(maxsize=4096)(_normalize_search)
+
+
+def search_key(value):
+    # Reuse short repeated metadata, but do not retain unbounded journal text.
+    value = str(value or '')
+    return _cached_search_key(value) if len(value) <= 128 else _normalize_search(value)
 
 
 def tags_of(book):
@@ -84,11 +96,22 @@ def valid_isbn(value):
     return False
 
 
+def isbn_identity(value):
+    """Compare valid ISBN-10 with its ISBN-13 (978) equivalent only."""
+    key = isbn_key(value)
+    if not key or not valid_isbn(key):
+        return ''
+    if len(key) == 10:
+        prefix = '978' + key[:9]
+        return prefix + str((-sum(int(c)*(1 if i%2 == 0 else 3) for i,c in enumerate(prefix))) % 10)
+    return key
+
+
 def duplicates(books, candidate, exclude_id=None):
-    isbn = isbn_key(candidate.get('isbn'))
+    isbn = isbn_identity(candidate.get('isbn')) or isbn_key(candidate.get('isbn'))
     title, author = (canonical(candidate.get(k)) for k in ('title', 'author'))
     return [b for b in books if b.get('id') != exclude_id and (
-        (isbn and isbn == isbn_key(b.get('isbn'))) or
+        (isbn and isbn == (isbn_identity(b.get('isbn')) or isbn_key(b.get('isbn')))) or
         (title and author and title == canonical(b.get('title')) and author == canonical(b.get('author')))
     )]
 

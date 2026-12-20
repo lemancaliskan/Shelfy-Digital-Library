@@ -1,8 +1,9 @@
 """Dedicated local collection and series index pages."""
+from translations import format_book_count
 from PySide6.QtCore import Qt, QSize
 from PySide6.QtWidgets import (QWidget, QFrame, QVBoxLayout, QHBoxLayout, QGridLayout,
     QScrollArea, QLineEdit, QMenu, QProgressBar, QSizePolicy, QDialog, QListWidget, QListWidgetItem)
-from modern_ui import txf, tx, label, button, with_icon, ui_icon, themed_scroll, exec_action_menu, dialog_footer
+from modern_ui import txf, tx, label, button, with_icon, ui_icon, themed_scroll, exec_action_menu, dialog_footer, resize_dialog
 from book_card import cover_pixmap
 from organization import collection_groups, series_groups, organization_match
 from refinement_widgets import CollectionDropButton
@@ -252,7 +253,7 @@ class OrganizationPage(QWidget):
         info.addWidget(title)
         if collection:
             n = len(books)
-            info.addWidget(label(txf('{0} kitap', '{0} books', n), 'muted'))
+            info.addWidget(label(format_book_count(n), 'muted'))
             if group['rules']:
                 info.addWidget(label(rule_summary(group['rules']), 'muted', True))
         else:
@@ -304,7 +305,7 @@ class ExistingBooksDialog(QDialog):
     def __init__(self, app, name):
         super().__init__(app)
         self.setWindowTitle(tx('Koleksiyona kitap ekle', 'Add books to collection'))
-        self.resize(520, 470)
+        resize_dialog(self, 520, 470)
         self.selected_ids = []
         root = QVBoxLayout(self)
         root.addWidget(label(name, 'dialogTitle', True))

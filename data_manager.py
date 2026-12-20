@@ -4,13 +4,30 @@ import hashlib
 import json
 import os
 import uuid
-import shutil
 import sys
 import tempfile
 from pathlib import Path
 from reading_features import apply_reading, reading_of
+from atomic_io import copy_atomic, sync_directory, replace_synced, reject_json_constant
 from collection_features import LOAN_STATES, ownership_of, ownership_changes, loan_of, overdue, preview_catalog
 from library_features import APP_VERSION, SCHEMA_VERSION, canonical, isbn_key, rating_of, smart_matches, validate_rules, metadata_changes, tags_of, search_key, journal_entries
+
+
+def _copy_json_tree(value):
+    """Detach a tree read from JSON; immutable scalar values can be shared.
+
+    JSON decoding creates plain dict/list containers without shared mutable
+    references. Preserve unknown fields and all nested containers; do not use
+    for arbitrary in-memory objects or for persistence transactions.
+    """
+    kind = type(value)
+    if kind is dict:
+        return {key: _copy_json_tree(item) for key, item in value.items()}
+    if kind is list:
+        return [_copy_json_tree(item) for item in value]
+    if kind in (str, int, float, bool, type(None)):
+        return value
+    return copy.deepcopy(value)
 
 
 def normalize(value):
@@ -27,7 +44,9 @@ def filter_books(books, *, scope=("all", ""), query="", filters=None, sort_by="s
     """Filter and sort display records without modifying the source records."""
     filters = filters or {}
     kind, name = scope
-    query = search_key(query.strip())
+    terms = search_key(query.strip()).split()
+    series_key = canonical(name) if kind == "series" else ""
+    tag_key = canonical(filters["tag"]) if filters.get("tag") else ""
     searchable = ("title", "author", "isbn", "publisher", "category", "subcategory", "language", "summary", "review", "series", "translator", "edition")
 
     def matches(book):
@@ -48,17 +67,10 @@ def filter_books(books, *, scope=("all", ""), query="", filters=None, sort_by="s
                 return False
         if kind == "smart" and not smart_matches(book, smart_rules or {}):
             return False
-        if kind == "series" and (not canonical(name) or canonical(book.get("series")) != canonical(name)):
+        if kind == "series" and (not series_key or canonical(book.get("series")) != series_key):
             return False
         if kind == "list" and name not in book.get("lists", []):
             return False
-        if query:
-            haystack = " ".join(search_key(book.get(field)) for field in searchable)
-            haystack += " " + search_key(loan_of(book)["person"]) + " " + isbn_key(book.get('isbn')).lower()
-            haystack += " " + " ".join(search_key(x) for x in tags_of(book))
-            haystack += " " + " ".join(search_key(entry.get('text')) for _, _, entry in journal_entries(book))
-            if not all(term in haystack for term in query.split()):
-                return False
         for field in ("category", "subcategory", "language"):
             if filters.get(field) and filters[field] != book.get(field):
                 return False
@@ -66,7 +78,7 @@ def filter_books(books, *, scope=("all", ""), query="", filters=None, sort_by="s
             return False
         if filters.get("status") and status != filters["status"]:
             return False
-        if filters.get('tag') and not any(canonical(t) == canonical(filters['tag']) for t in tags_of(book)):
+        if filters.get('tag') and not any(canonical(t) == tag_key for t in tags_of(book)):
             return False
         if filters.get('author') and book.get('author') != filters['author']:
             return False
@@ -80,6 +92,20 @@ def filter_books(books, *, scope=("all", ""), query="", filters=None, sort_by="s
             return False
         if filters.get('loan_due') == 'overdue' and not overdue(book):
             return False
+        if terms:
+            # Empty fields cannot contain a nonempty search term. Avoid
+            # normalizing them, but preserve the combined-field semantics.
+            parts = [search_key(value) for field in searchable if (value := book.get(field))]
+            person = loan_of(book)["person"]
+            if person:
+                parts.append(search_key(person))
+            if book.get('isbn'):
+                parts.append(isbn_key(book['isbn']).lower())
+            parts.extend(search_key(x) for x in tags_of(book))
+            parts.extend(search_key(entry.get('text')) for _, _, entry in journal_entries(book))
+            haystack = " ".join(parts)
+            if not all(term in haystack for term in terms):
+                return False
         return True
 
     results = [book for book in books if matches(book)]
@@ -122,21 +148,29 @@ class JSONManager:
         if not os.path.exists(self.db_path) and not (
             os.path.exists(self.db_path + '.bak') or
             any(Path(self.data_folder).glob('library.json.pre-*.bak')) or
-            any((Path(self.data_folder) / 'backups').glob('*.zip'))
+            any((Path(self.data_folder) / 'backups').glob('*.zip')) or
+            any((Path(self.data_folder) / 'backups').glob('*.json'))
         ):
             self._save_data({"books": [], "custom_lists": []})
 
-    def _load_data(self):
-        # Cache validated snapshots, not mutable records returned to callers.
+    def _snapshot(self):
+        # Internal read-only snapshot. Never expose it to external callers.
         stat = os.stat(self.db_path)
         signature = (stat.st_mtime_ns, stat.st_size, stat.st_ino, stat.st_ctime_ns)
         if self._cache is not None and signature == self._cache_signature:
-            return copy.deepcopy(self._cache)
+            return self._cache
         with open(self.db_path, 'r', encoding='utf-8-sig') as f:
-            data = json.load(f)
+            data = json.load(f, parse_constant=reject_json_constant)
         data = self.validate_data(data)
         self._cache, self._cache_signature = data, signature
-        return copy.deepcopy(data)
+        return data
+
+    def validate_storage(self):
+        """Validate the stored snapshot without copying or exposing it."""
+        self._snapshot()
+
+    def _load_data(self):
+        return copy.deepcopy(self._snapshot())
 
     @staticmethod
     def validate_data(data):
@@ -166,7 +200,9 @@ class JSONManager:
         all_ids = ids + [book.get('id') for book in deleted]
         if any(not isinstance(i, str) or not i for i in all_ids) or len(all_ids) != len(set(all_ids)):
             raise ValueError('Invalid or duplicate book ID in recovery history.')
+        from backup_manager import cover_name
         for book in data['books'] + deleted:
+            cover_name(book.get('cover'))
             if not isinstance(book.get('lists', []), list) or any(not isinstance(name, str) for name in book.get('lists', [])):
                 raise ValueError('Invalid book collections.')
             reading_of(book)
@@ -190,17 +226,18 @@ class JSONManager:
         fd, temp = tempfile.mkstemp(dir=self.data_folder, suffix='.tmp')
         try:
             with os.fdopen(fd, 'w', encoding='utf-8') as f:
-                json.dump(data, f, indent=4, ensure_ascii=False)
+                json.dump(data, f, indent=4, ensure_ascii=False, allow_nan=False)
                 f.flush()
                 os.fsync(f.fileno())
             if os.path.exists(self.db_path) and not restoring:
-                previous = self._load_data()
+                previous = self._snapshot()
                 if previous.get('schema_version', 1) < SCHEMA_VERSION:
                     migration_backup = self.db_path + {1: '.pre-3.2.bak', 2: '.pre-3.3.bak', 3: '.pre-3.4.bak', 4: '.pre-3.6.bak'}[previous.get('schema_version', 1)]
                     if not os.path.exists(migration_backup):
-                        shutil.copy2(self.db_path, migration_backup)
-                shutil.copy2(self.db_path, self.db_path + '.bak')
+                        copy_atomic(self.db_path, migration_backup)
+                copy_atomic(self.db_path, self.db_path + '.bak')
             os.replace(temp, self.db_path)
+            sync_directory(self.data_folder)
             self._cache = None
             self._cache_signature = None
         finally:
@@ -230,15 +267,6 @@ class JSONManager:
         book_id = str(uuid.uuid4())
         final_cover_path = "default"
 
-        if cover_path and cover_path != "default":
-            if cover_path.startswith(("http://", "https://")):
-                final_cover_path = self._download_cover(cover_path, book_id)
-            elif os.path.exists(cover_path):
-                ext = os.path.splitext(cover_path)[1]
-                dest_path = os.path.join(self.covers_folder, f"{book_id}-{uuid.uuid4().hex[:8]}{ext}")
-                shutil.copy(cover_path, dest_path)
-                final_cover_path = os.path.relpath(dest_path, self.base_dir)
-
         new_book = {
             "id": book_id,
             "title": title,
@@ -265,8 +293,14 @@ class JSONManager:
         # Cataloguing an already-read book does not establish its completion date.
         if details.get('reading_update') is not None:
             new_book.update(apply_reading(new_book, {'reading_status': reading_status, 'reading_update': details['reading_update']}))
+        # Validate metadata before creating a cover; only a committed record owns it.
         data["books"].append(new_book)
-        self._save_data(data)
+        if cover_path and cover_path != "default":
+            self.validate_data(data)
+        created_cover = self._store_new_cover(cover_path, book_id)
+        if created_cover:
+            new_book['cover'] = created_cover
+        self._save_with_new_cover(data, created_cover)
         return True
 
     def delete_book(self, book_id):
@@ -285,7 +319,7 @@ class JSONManager:
 
     def last_deletion(self):
         """Identify the latest undo batch without changing the library."""
-        batches = self._load_data()['deleted_batches']
+        batches = self._snapshot()['deleted_batches']
         if not batches or not batches[-1]:
             return 0, ''
         ids = [item['book'].get('id') for item in batches[-1]]
@@ -315,7 +349,7 @@ class JSONManager:
         return True
 
     def get_deleted_books(self):
-        return [item['book'] for batch in reversed(self._load_data()['deleted_batches']) for item in batch]
+        return [copy.deepcopy(item['book']) for batch in reversed(self._snapshot()['deleted_batches']) for item in batch]
 
     def restore_deleted(self, book_ids):
         data = self._load_data()
@@ -353,7 +387,7 @@ class JSONManager:
         return True
 
     def get_series_lengths(self):
-        return self._load_data()['series_lengths']
+        return copy.deepcopy(self._snapshot()['series_lengths'])
 
     def set_series_length(self, name, total):
         key = canonical(name)
@@ -454,7 +488,7 @@ class JSONManager:
         return changed
 
     def get_smart_collections(self):
-        return self._load_data()['smart_collections']
+        return copy.deepcopy(self._snapshot()['smart_collections'])
 
     def save_smart_collection(self, name, rules, old_name=None):
         name = name.strip()
@@ -491,38 +525,25 @@ class JSONManager:
                 reading_changes = apply_reading(book, updated_data)
                 updated_data.pop('reading_update', None)
                 updated_data.update(reading_changes)
-                if 'cover' in updated_data:
-                    new_cover = updated_data.get('cover')
-
-                    if new_cover and new_cover != "default":
-                        old_cover_rel = book.get('cover', '')
-                        is_same_file = False
-
-                        if old_cover_rel and old_cover_rel != "default":
-                            old_cover_abs = os.path.abspath(os.path.join(self.base_dir, old_cover_rel))
-                            new_cover_abs = os.path.abspath(new_cover) if os.path.exists(new_cover) else new_cover
-                            if old_cover_abs == new_cover_abs:
-                                is_same_file = True
-
-                        if not is_same_file:
-                            if new_cover.startswith(("http://", "https://")):
-                                updated_data['cover'] = self._download_cover(new_cover, book_id)
-                            elif os.path.exists(new_cover):
-                                ext = os.path.splitext(new_cover)[1]
-                                dest_path = os.path.join(self.covers_folder, f"{book_id}-{uuid.uuid4().hex[:8]}{ext}")
-                                shutil.copy(new_cover, dest_path)
-                                updated_data['cover'] = os.path.relpath(dest_path, self.base_dir)
-                            else:
-                                updated_data['cover'] = book.get('cover')
-                        else:
-                            updated_data['cover'] = book.get('cover')
-                    else:
-                        updated_data['cover'] = "default" if not new_cover else new_cover
-
-                data['books'][i].update(updated_data)
-                if data['books'][i].get('reading_status') == 'read':
-                    data['books'][i].pop('queue_position',None)
-                self._save_data(data)
+                change_cover = 'cover' in updated_data
+                requested_cover = updated_data.pop('cover', None)
+                old_cover = book.get('cover')
+                book.update(updated_data)
+                if book.get('reading_status') == 'read':
+                    book.pop('queue_position', None)
+                created_cover = None
+                if change_cover:
+                    if not requested_cover or requested_cover == 'default':
+                        book['cover'] = 'default'
+                    elif requested_cover != old_cover:
+                        old_abs = os.path.abspath(os.path.join(self.base_dir, old_cover or 'default'))
+                        new_abs = os.path.abspath(requested_cover) if os.path.exists(requested_cover) else requested_cover
+                        if old_abs != new_abs:
+                            self.validate_data(data)
+                            created_cover = self._store_new_cover(requested_cover, book_id)
+                            if created_cover:
+                                book['cover'] = created_cover
+                self._save_with_new_cover(data, created_cover)
                 return True
         return False
 
@@ -540,8 +561,7 @@ class JSONManager:
         return count, rules
 
     def get_custom_lists(self):
-        data = self._load_data()
-        return data.get("custom_lists", [])
+        return copy.deepcopy(self._snapshot().get("custom_lists", []))
 
     def add_custom_list(self, list_name):
         data = self._load_data()
@@ -565,11 +585,36 @@ class JSONManager:
 
         self._save_data(data)
 
+    def _store_new_cover(self, source, book_id):
+        """Create an immutable managed file, never derive a path from an unsafe ID."""
+        if not source or source == 'default':
+            return None
+        if source.startswith(('http://', 'https://')):
+            return self._download_cover(source, book_id)
+        if not os.path.exists(source):
+            return None
+        name = managed_cover_filename(book_id, os.path.splitext(source)[1])
+        destination = Path(self.covers_folder) / name
+        copy_atomic(source, destination)
+        return os.path.relpath(destination, self.base_dir)
+
+    def _save_with_new_cover(self, data, created_cover):
+        try:
+            self._save_data(data)
+        except Exception:
+            # The primary JSON was not published. Never remove the previous cover.
+            if created_cover:
+                try:
+                    (Path(self.base_dir) / created_cover).unlink(missing_ok=True)
+                except OSError:
+                    pass  # Unreferenced file can be quarantined later.
+            raise
+
     def _download_cover(self, url, book_id):
         return os.path.relpath(download_cover_file(url, self.covers_folder, book_id), self.base_dir)
 
     def get_reading_goals(self):
-        return self._load_data()['reading_goals']
+        return copy.deepcopy(self._snapshot()['reading_goals'])
 
     def save_reading_goal(self, period, target):
         import re
@@ -611,8 +656,20 @@ class JSONManager:
         return True
 
     def get_all_books(self):
-        data = self._load_data()
-        return data.get("books", [])
+        return _copy_json_tree(self._snapshot().get("books", []))
+
+
+def managed_cover_filename(book_id, extension):
+    from backup_manager import cover_name
+    try:
+        prefix = str(uuid.UUID(str(book_id)))
+    except (ValueError, AttributeError):
+        # Older libraries may use non-UUID IDs; preserve the ID, not its path syntax.
+        prefix = str(uuid.uuid4())
+    name = f'{prefix}-{uuid.uuid4().hex[:8]}{extension}'
+    if cover_name(name) != name:
+        raise ValueError('Unsafe cover filename.')
+    return name
 
 
 def download_cover_file(url, folder, book_id):
@@ -644,8 +701,8 @@ def download_cover_file(url, folder, book_id):
         if not ext or reader.read().isNull():
             raise ValueError('Unsupported or damaged cover image.')
         del reader
-        dest = os.path.join(folder, f'{book_id}-{uuid.uuid4().hex[:8]}{ext}')
-        os.replace(tmp, dest)
+        dest = os.path.join(folder, managed_cover_filename(book_id, ext))
+        replace_synced(tmp, dest)
         return dest
     finally:
         if os.path.exists(tmp):

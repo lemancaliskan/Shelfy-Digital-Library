@@ -6,6 +6,7 @@ import tempfile
 import uuid
 from datetime import date
 from library_features import canonical, valid_isbn, rating_of
+from atomic_io import replace_synced
 from reading_features import FORMATS, reading_of
 
 OWNERSHIP = ('owned', 'wishlist', 'borrowed_in', 'loaned_out', 'not_owned')
@@ -104,7 +105,7 @@ def export_catalog(path, books):
                 row.update(ownership=ownership_of(book), rating=rating_of(book), format=reading['format'],
                            total_pages=reading['total_pages'], loan_person=loan['person'], loan_date=loan['date'], due_date=loan['due_date'])
                 writer.writerow({k: safe_cell(v) for k, v in row.items()})
-        os.replace(temp, path)
+        replace_synced(temp, path)
         return True
     finally:
         if os.path.exists(temp):

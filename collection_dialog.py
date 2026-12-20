@@ -1,6 +1,7 @@
 """User-defined, automatically evaluated library collections."""
-from PySide6.QtWidgets import QDialog, QVBoxLayout, QFormLayout, QLineEdit, QCheckBox, QWidget, QScrollArea
-from modern_ui import txf, tx, text, label, combo, set_combo, divider, dialog_footer, localized_notice, themed_scroll
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QDialog, QVBoxLayout, QFormLayout, QLineEdit, QCheckBox, QWidget, QScrollArea, QComboBox, QSizePolicy
+from modern_ui import txf, tx, text, label, combo, set_combo, divider, dialog_footer, localized_notice, themed_scroll, resize_dialog
 from library_features import smart_matches, tags_of
 from reading_features import FORMATS
 from reading_ui import format_caption
@@ -14,19 +15,24 @@ class SmartCollectionDialog(QDialog):
         self.rules = self.entry.get('rules', {})
         self.result_data = None
         self.setWindowTitle(tx('Akıllı koleksiyon', 'Smart collection'))
-        self.resize(520, 620)
+        resize_dialog(self, 520, 620)
         self.books = parent.db.get_all_books()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 22, 24, 20)
         layout.addWidget(label(self.windowTitle(), 'dialogTitle'))
         layout.addWidget(label(tx('Tüm seçili koşulları karşılayan kitaplar otomatik eklenir.', 'Books matching every selected rule appear automatically.'), 'muted', True))
         form = QFormLayout()
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         self.name = QLineEdit(self.entry.get('name', ''))
         form.addRow(tx('Koleksiyon adı', 'Collection name'), self.name)
         self.fields = {}
         for field, caption in [('category', text('category')), ('subcategory', tx('Alt kategori', 'Subcategory')), ('author', tx('Yazar', 'Author')), ('language', tx('Dil', 'Language')), ('series', tx('Seri', 'Series')), ('tag', tx('Etiket', 'Tag'))]:
             values = sorted({t for b in self.books for t in tags_of(b)}) if field == 'tag' else parent.values(field)
             w = combo([('', '')] + [(x, x) for x in values], True)
+            w.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            w.setMinimumContentsLength(12)
+            w.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
             w.setCurrentText(self.rules.get(field, ''))
             form.addRow(caption, w)
             self.fields[field] = w
@@ -53,6 +59,7 @@ class SmartCollectionDialog(QDialog):
         panel.setLayout(form)
         scroll = QScrollArea()
         themed_scroll(scroll, panel)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         layout.addWidget(scroll, 1)
         self.match_count = label('', 'muted')
         layout.addWidget(self.match_count)

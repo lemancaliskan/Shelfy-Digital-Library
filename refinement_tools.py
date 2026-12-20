@@ -6,6 +6,7 @@ import json
 import re
 import uuid
 from backup_manager import cover_names
+from atomic_io import reject_json_constant
 from library_features import canonical, tags_of
 
 
@@ -44,7 +45,7 @@ def unused_covers(db):
     for path in recovery:
         if path.is_symlink() or not path.is_file():
             raise ValueError('Unsafe recovery file; cleanup cancelled.')
-        data = db.validate_data(json.loads(path.read_text(encoding='utf-8')))
+        data = db.validate_data(json.loads(path.read_text(encoding='utf-8-sig'), parse_constant=reject_json_constant))
         keep.update(n.casefold() for n in cover_names(data))
     folder = Path(db.covers_folder)
     if folder.is_symlink() or folder.resolve().parent != root.resolve():

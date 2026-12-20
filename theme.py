@@ -3,6 +3,7 @@ from pathlib import Path
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication
 from assets_manager import PRIMARY_COLOR, ACCENT_COLOR, HOVER_COLOR, BORDER_COLOR
+from accessibility import selection_foreground
 
 ROOT = Path(__file__).resolve().parent
 
@@ -36,6 +37,7 @@ def apply_palette(theme):
 def stylesheet(theme):
     p = PALETTES[theme]
     fg = '#FFFFFF'
+    selected_fg = selection_foreground(p['accent'])
     arrow = (ROOT / 'assets' / ('chevron_dark.svg' if theme == 'Dark' else 'chevron_light.svg')).as_posix()
     up = (ROOT / 'assets' / f'toggle_up_{theme.lower()}.svg').as_posix()
     down = (ROOT / 'assets' / f'toggle_down_{theme.lower()}.svg').as_posix()
@@ -92,7 +94,7 @@ def stylesheet(theme):
     QPushButton#quiet:focus, QPushButton#viewToggle:focus, QPushButton#bookMenuButton:focus {{ border:1px solid {p['accent']}; }}
     QPushButton#bookTitleButton:hover {{ color:{p['title']}; border-color:{p['cardedge']}; }}
     QPushButton#coverButton {{ background:transparent; border:1px solid transparent; padding:0; min-height:0; }}
-    QPushButton#coverButton:focus {{ border-color:{p['glow']}; }}
+    QPushButton#coverButton:focus {{ border-color:{p['accent']}; }}
     QPushButton#bookMenuButton:hover {{ background:{p['soft']}; }}
     QPushButton:checked {{ background:{p['soft']}; color:{p['onsoft']}; border-color:{p['accent']}; }}
     QPlainTextEdit, QListWidget {{ background:{p['surface']}; border:1px solid {p['border']}; border-radius:8px; padding:6px; selection-background-color:{p['soft']}; selection-color:{p['onsoft']}; }}
@@ -122,7 +124,7 @@ def stylesheet(theme):
     QListWidget#deletedBooksList::item:hover {{ background:{p['soft']}; color:{p['onsoft']}; }}
     QListWidget#deletedBooksList::item:selected, QListWidget#deletedBooksList::item:selected:active, QListWidget#deletedBooksList::item:selected:!active {{ background:{p['soft']}; color:{p['onsoft']}; border:0; }}
     QListWidget#deletedBooksList::item:focus {{ outline:0; border:0; }}
-    QLineEdit {{ background:{p['surface']}; color:{p['text']}; border:1px solid {p['border']}; border-radius:10px; padding:9px 11px; min-height:18px; selection-background-color:{p['accent']}; selection-color:{fg}; }}
+    QLineEdit {{ background:{p['surface']}; color:{p['text']}; border:1px solid {p['border']}; border-radius:10px; padding:9px 11px; min-height:18px; selection-background-color:{p['accent']}; selection-color:{selected_fg}; }}
     QScrollArea {{ background:transparent; border:0; }}
     QScrollBar::handle:vertical:hover, QScrollBar::handle:horizontal:hover {{ background:{p['muted']}; }}
     QScrollBar::add-line, QScrollBar::sub-line {{ height:0; width:0; }}
@@ -135,7 +137,11 @@ def stylesheet(theme):
     QHeaderView::section {{ background:{p['surface']}; color:{p['muted']}; border:0; border-bottom:1px solid {p['border']}; padding:10px; font-weight:600; }}
     QCheckBox {{ spacing:9px; padding:5px; }}
     QCheckBox::indicator {{ width:17px; height:17px; border:1px solid {p['muted']}; border-radius:4px; background:{p['surface']}; }}
-    QCheckBox::indicator:checked {{ background:{p['accent']}; border-color:{p['accent']}; image:url("{check}"); }}
+    QCheckBox::indicator:checked {{ background:{PRIMARY_COLOR}; border-color:{PRIMARY_COLOR}; image:url("{check}"); }}
+    QCheckBox::indicator:focus {{ border:2px solid {p['accent']}; }}
+    QPlainTextEdit:focus, QTextEdit:focus, QListWidget:focus, QTreeWidget:focus {{ border:1px solid {p['accent']}; }}
+    QTabBar::tab:focus {{ border-top:2px solid {p['accent']}; }}
+    QTabWidget#detailTabs QTabBar::tab:focus {{ border-top:2px solid {p['accent']}; }}
     QToolTip {{ background:{p['surface']}; color:{p['text']}; border:1px solid {p['border']}; padding:5px; }}
     QPushButton#smallIcon {{ border:1px solid transparent; background:transparent; padding:0; min-height:0; border-radius:6px; }}
     QPushButton#smallIcon:hover, QPushButton#collectionToggle:hover {{ background:{p['soft']}; }}
@@ -160,17 +166,18 @@ def stylesheet(theme):
     QCalendarWidget#readingCalendar QToolButton {{ color:{p['text']}; background:transparent; border:0; border-radius:5px; padding:5px; }}
     QCalendarWidget#readingCalendar QSpinBox {{ padding:2px 24px 2px 5px; min-height:16px; }}
     QCalendarWidget#readingCalendar QToolButton:hover {{ background:{p['border']}; }}
-    QCalendarWidget#readingCalendar QAbstractItemView {{ background:{p['surface']}; color:{p['text']}; selection-background-color:{p['accent']}; selection-color:#FFFFFF; border:0; outline:0; }}
+    QCalendarWidget#readingCalendar QAbstractItemView {{ background:{p['surface']}; color:{p['text']}; selection-background-color:{p['accent']}; selection-color:{selected_fg}; border:0; outline:0; }}
     QLabel#version {{ color:{p['muted']}; font-size:11px; font-weight:400; padding:0; }}
     QLabel#dialogTitle {{ font-size:21px; font-weight:700; }}
     QPushButton#viewToggle {{ min-height:0; padding:0; background:transparent; border:1px solid transparent; border-radius:6px; }}
     QPushButton#viewToggle:hover {{ background:{p['soft']}; }}
-    QComboBox {{ background:{p['surface']}; color:{p['text']}; border:1px solid {p['border']}; min-height:18px; selection-background-color:{p['accent']}; selection-color:{fg}; combobox-popup:0; padding:6px 26px 6px 10px; border-radius:8px; }}
+    QComboBox {{ background:{p['surface']}; color:{p['text']}; border:1px solid {p['border']}; min-height:18px; selection-background-color:{p['accent']}; selection-color:{selected_fg}; combobox-popup:0; padding:6px 26px 6px 10px; border-radius:8px; }}
     QComboBox::drop-down {{ subcontrol-origin:border; subcontrol-position:top right; width:26px; border:0; }}
     QComboBox::down-arrow {{ image:url("{arrow}"); width:14px; height:14px; }}
     QListView#comboPopup::item:selected, QListView#comboPopup::item:hover {{ background:{p['soft']}; color:{p['onsoft']}; }}
     QMenu::item {{ padding:8px 22px 8px 12px; border-radius:5px; min-height:18px; }}
     QMenu::item:selected {{ background:{p['soft']}; color:{p['onsoft']}; }}
+    QMenu::item:disabled {{ color:{p['muted']}; background:transparent; }}
     QMenu::separator {{ height:1px; background:{p['border']}; margin:4px 8px; }}
     QDialog {{ background:{p['bg']}; }}
     QDialog QPushButton {{ min-height:22px; }}
@@ -204,7 +211,7 @@ def stylesheet(theme):
     QScrollBar::handle:horizontal {{ border-radius:3px; min-width:30px; background:{p['scroll']}; }}
     QFrame#emptyState {{ background:transparent; border:0; }}
     QFrame#formSection {{ background:{p['surface']}; border:1px solid {p['border']}; border-radius:12px; }}
-    QMenu {{ selection-background-color:{p['soft']}; selection-color:{p['onsoft']}; background:{p['surface']}; color:{p['text']}; border:1px solid {p['border']}; border-radius:8px; padding:4px; }}
+    QMenu {{ font-size:9.75pt; selection-background-color:{p['soft']}; selection-color:{p['onsoft']}; background:{p['surface']}; color:{p['text']}; border:1px solid {p['border']}; border-radius:8px; padding:4px; }}
     QLabel#heading {{ font-size:28px; font-weight:700; color:{PRIMARY_COLOR if theme=='Light' else HOVER_COLOR}; }}
     QLabel#headerDot {{ color:{p['muted']}; font-size:12px; }}
     QLabel#resultCount {{ font-size:13px; font-weight:600; color:{p['muted']}; }}

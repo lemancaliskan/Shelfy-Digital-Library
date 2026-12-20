@@ -43,5 +43,5 @@ jobs:
       - name: Verify Qt initialization
         run: python -c "from PySide6.QtWidgets import QApplication; app = QApplication([]); print('Qt platform:', app.platformName())"
 
-      - name: Run automated tests
-        run: python -m unittest discover -s tests -v
+      - name: Run strict automated release gate
+        run: python -X faulthandler release_validate.py

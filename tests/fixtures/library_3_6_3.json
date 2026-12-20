@@ -1,0 +1,119 @@
+{
+  "books": [
+    {
+      "id": "3c9a87ce-ba6d-41d9-b250-8329eadd8225",
+      "title": "Fictional book A",
+      "author": "Example Writer",
+      "isbn": "",
+      "year": "2025",
+      "publisher": "Example Press",
+      "category": "Fiction",
+      "subcategory": "",
+      "language": "EN",
+      "owned": false,
+      "reading_status": "in_progress",
+      "cover": "default",
+      "lists": [
+        "Fictional Collection"
+      ],
+      "series": "Example series",
+      "series_number": 1,
+      "tags": [
+        "Demo"
+      ],
+      "ownership": "loaned_out",
+      "loan": {
+        "person": "Example borrower",
+        "date": "2025-01-02",
+        "due_date": "2099-01-01"
+      },
+      "rating": 4,
+      "summary": "Fictional summary",
+      "review": "Fictional review",
+      "notes": [
+        {
+          "text": "Fictional note"
+        }
+      ],
+      "quotes": [
+        {
+          "text": "Fictional quote",
+          "page": 5
+        }
+      ],
+      "reading": {
+        "format": "print",
+        "total_pages": 200,
+        "sessions": [
+          {
+            "page": 30,
+            "total_pages": 200,
+            "format": "print",
+            "started_on": "2025-01-01",
+            "finished_on": "",
+            "completed": false,
+            "page_log": [
+              {
+                "date": "2025-01-03",
+                "delta": 30
+              }
+            ]
+          }
+        ]
+      },
+      "queue_position": 1
+    }
+  ],
+  "custom_lists": [
+    "Fictional Collection"
+  ],
+  "schema_version": 5,
+  "reading_goals": {
+    "2025": 12
+  },
+  "smart_collections": [
+    {
+      "name": "Example unread",
+      "rules": {
+        "reading_status": "unread"
+      }
+    }
+  ],
+  "deleted_batches": [
+    [
+      {
+        "index": 1,
+        "book": {
+          "id": "1e1e6d2d-b014-4d49-a9c6-1546b7e59aef",
+          "title": "Fictional book B",
+          "author": "Example Writer",
+          "isbn": "",
+          "year": "2025",
+          "publisher": "Example Press",
+          "category": "Fiction",
+          "subcategory": "",
+          "language": "EN",
+          "owned": true,
+          "reading_status": "unread",
+          "cover": "default",
+          "lists": [
+            "Fictional Collection"
+          ],
+          "series": "Example series",
+          "series_number": 2,
+          "ownership": "owned",
+          "loan": {},
+          "notes": [
+            {
+              "text": "Deleted book note"
+            }
+          ],
+          "queue_position": 2
+        }
+      }
+    ]
+  ],
+  "series_lengths": {
+    "example series": 3
+  }
+}

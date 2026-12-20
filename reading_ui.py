@@ -1,7 +1,7 @@
 """Local reading controls, insights and display preferences."""
 from datetime import date
 from PySide6.QtCore import Qt, QRectF, QLocale
-from translations import get_language, locale_name
+from translations import get_language, locale_name, format_ui_date, format_ui_integer, format_ui_decimal
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout,
     QSpinBox, QProgressBar, QListWidget, QScrollArea, QAbstractSpinBox, QGridLayout)
@@ -180,8 +180,8 @@ class ReadingEditor(QWidget):
         percent = 100 if completed else round(page * 100 / total) if total else 0
         self.progress.setVisible(bool(total or completed))
         self.progress.setValue(min(100, percent))
-        self.progress_label.setText((f'{page:,} / {total:,} · {min(100, percent)}%' if total else
-            f'{percent}%' if completed else f'{page:,} {tx("sayfa", "pages")}'))
+        self.progress_label.setText((f'{format_ui_integer(page)} / {format_ui_integer(total)} · {min(100, percent)}%' if total else
+            f'{percent}%' if completed else f'{format_ui_integer(page)} {tx("sayfa", "pages")}'))
         if total and page > total:
             self.progress_label.setText(tx('Mevcut sayfa toplamı aşıyor.', 'Current page exceeds total.'))
 
@@ -189,8 +189,8 @@ class ReadingEditor(QWidget):
         self.history.clear()
         sessions = reading_of(self.book)['sessions']
         for index, session in reversed(list(enumerate(sessions, 1))):
-            start = session.get('started_on') or '—'
-            finish = session.get('finished_on') or '—'
+            start = format_ui_date(session.get('started_on')) or '—'
+            finish = format_ui_date(session.get('finished_on')) or '—'
             state = tx('Tamamlandı', 'Completed') if session.get('completed') else tx('Devam ediyor', 'In progress')
             self.history.addItem(f'{index}. {state} · {start} → {finish} · {session.get("page", 0)} {tx("sayfa", "pages")}')
         if not sessions:
@@ -232,7 +232,7 @@ class MonthlyChart(QWidget):
             painter.setPen(QColor(palette['muted']))
             painter.drawText(QRectF(x, baseline+4, width, 22), Qt.AlignCenter, months[i])
             if value:
-                painter.drawText(QRectF(x, max(0, baseline-h-21), width, 16), Qt.AlignCenter, str(value))
+                painter.drawText(QRectF(x, max(0, baseline-h-21), width, 16), Qt.AlignCenter, format_ui_integer(value))
         painter.end()
 
 
@@ -385,21 +385,24 @@ class ReadingInsights(QWidget):
         books = self.app.db.get_all_books()
         stats = insights(books, self.year.value(), self.month.currentData())
         lifetime = all_time_insights(books)
-        self.all_time.setText(txf('Tüm zamanlar: {0} tamamlanan okuma · {1} tarihi bilinmeyen', 'All time: {0} completed readings · {1} undated', lifetime['completed'], lifetime['undated']))
-        for widget, value in zip(self.metrics, (stats['completed'], stats['pages'], f"{stats['average_rating']:.1f}/5" if stats['average_rating'] is not None else '—')):
+        self.all_time.setText(txf('Tüm zamanlar: {0} tamamlanan okuma · {1} tarihi bilinmeyen', 'All time: {0} completed readings · {1} undated', format_ui_integer(lifetime['completed']), format_ui_integer(lifetime['undated'])))
+        for widget, value in zip(self.metrics, (format_ui_integer(stats['completed']), format_ui_integer(stats['pages']), f"{format_ui_decimal(stats['average_rating'])}/5" if stats['average_rating'] is not None else '—')):
             widget.setText(str(value))
         self.chart.values = stats['monthly']
+        self.chart.setAccessibleName(tx('Yıllık okuma dağılımı', 'Reading activity by month'))
+        locale = QLocale(locale_name())
+        self.chart.setAccessibleDescription('; '.join(f'{locale.monthName(i)}: {format_ui_integer(value)}' for i, value in enumerate(stats['monthly'], 1)))
         self.chart.update()
-        self.chart_summary.setText(tx('Yıl toplamı: ', 'Year total: ') + str(sum(stats['monthly'])))
+        self.chart_summary.setText(tx('Yıl toplamı: ', 'Year total: ') + format_ui_integer(sum(stats['monthly'])))
         target = self.app.db.get_reading_goals().get(self.period(), 0)
         self.goal.setValue(target)
         self.goal_bar.setVisible(bool(target))
         self.goal_bar.setValue(min(100, round(stats['completed']*100/target)) if target else 0)
-        self.goal_caption.setText(f"{stats['completed']} / {target}" if target else tx('İsteğe bağlı hedef belirle.', 'Set an optional goal.'))
+        self.goal_caption.setText(f"{format_ui_integer(stats['completed'])} / {format_ui_integer(target)}" if target else tx('İsteğe bağlı hedef belirle.', 'Set an optional goal.'))
         from library_tools import recap
         summary=recap(books,self.year.value(),self.month.currentData())
-        self.recap_caption.setText(txf('{0} tarihli tamamlanan okuma · {1} yeniden okuma', '{0} dated completions · {1} rereads', summary['completed'], summary['rereads']))
+        self.recap_caption.setText(txf('{0} tarihli tamamlanan okuma · {1} yeniden okuma', '{0} dated completions · {1} rereads', format_ui_integer(summary['completed']), format_ui_integer(summary['rereads'])))
         for field,widget in self.distributions.items():
-            widget.setText('\n'.join(f'{format_caption(name) if field=="format" else name} · {count}' for name,count in summary[field][:8]) or tx('Henüz veri yok.','No data yet.'))
+            widget.setText('\n'.join(f'{format_caption(name) if field=="format" else name} · {format_ui_integer(count)}' for name,count in summary[field][:8]) or tx('Henüz veri yok.','No data yet.'))
         for widget, values in ((self.categories, stats['categories']), (self.authors, stats['authors'])):
-            widget.setText('\n'.join(f'{name} · {count}' for name, count in values) or tx('Henüz veri yok.', 'No data yet.'))
+            widget.setText('\n'.join(f'{name} · {format_ui_integer(count)}' for name, count in values) or tx('Henüz veri yok.', 'No data yet.'))

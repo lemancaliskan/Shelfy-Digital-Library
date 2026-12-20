@@ -3,7 +3,7 @@ from collections import defaultdict
 import copy
 from pathlib import Path
 import unicodedata
-from library_features import canonical, isbn_key, tags_of, validate_rules
+from library_features import canonical, isbn_key, isbn_identity, tags_of, validate_rules
 from organization import series_number
 from reading_features import progress_issue
 
@@ -41,11 +41,18 @@ def audit_library(books, lengths=None):
     def add(kind, value, items):
         result.append({'kind': kind, 'value': str(value), 'ids': tuple(dict.fromkeys(b['id'] for b in items))})
     isbn, names, numbers = defaultdict(list), defaultdict(list), defaultdict(list)
+    variants_title = defaultdict(list)
     for b in books:
         title, author = canonical(b.get('title')), canonical(b.get('author'))
         key = isbn_key(b.get('isbn'))
-        if key: isbn[key].append(b)
-        if title and author: names[(title, author)].append(b)
+        if key:
+            identity = isbn_identity(key)
+            if not identity: add('invalid_isbn', b.get('isbn', ''), [b])
+            isbn[identity or key].append(b)
+        if title and author:
+            names[(title, author)].append(b)
+            variant = spelling_key(title)
+            if variant: variants_title[(variant, author)].append(b)
         cover = b.get('cover')
         try:
             valid_cover = bool(cover and cover != 'default' and Path(cover).is_file())
@@ -64,6 +71,9 @@ def audit_library(books, lengths=None):
         if len(items) > 1: add('duplicate_isbn', key, items)
     for _, items in names.items():
         if len(items) > 1: add('duplicate_title', items[0].get('title', ''), items)
+    for items in variants_title.values():
+        if len({canonical(b.get('title')) for b in items}) > 1:
+            add('variant_title', items[0].get('title', ''), items)
     for (series, n), items in numbers.items():
         if len(items) > 1: add('duplicate_number', f'{items[0].get("series", series)} · #{n}', items)
     for field in FIELDS:

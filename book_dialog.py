@@ -6,7 +6,7 @@ from data_manager import download_cover_file
 from PySide6.QtCore import QSize, QTemporaryDir, Qt
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QGridLayout, QFormLayout,
     QApplication, QLabel, QLineEdit, QComboBox, QFileDialog, QScrollArea, QWidget, QFrame, QSizePolicy, QSpinBox, QInputDialog)
-from modern_ui import tx, text, label, button, combo, set_combo, themed_scroll, divider, dialog_footer, localized_notice
+from modern_ui import tx, text, label, button, combo, set_combo, themed_scroll, divider, dialog_footer, localized_notice, resize_dialog
 from book_card import cover_pixmap
 from library_features import valid_isbn, duplicates, tags_of, rating_of, isbn_key, canonical
 from library_health import next_series_number, metadata_values
@@ -64,7 +64,7 @@ class BookDialog(QDialog):
         self.downloading = False
         self.setAcceptDrops(True)
         self.setWindowTitle(text('edit_book' if book else 'add_new_book'))
-        self.resize(680, 630)
+        resize_dialog(self, 680, 630)
         root = QVBoxLayout(self)
         root.setContentsMargins(24, 22, 24, 20)
         root.setSpacing(12)
@@ -94,7 +94,8 @@ class BookDialog(QDialog):
             v = self.book.get(key, '')
             cell = QVBoxLayout()
             cell.setSpacing(5)
-            cell.addWidget(label(name, 'eyebrow', True))
+            caption = label(name, 'eyebrow', True)
+            cell.addWidget(caption)
             if options is not None:
                 inp = _metadata_combo(options, v)
             else:
@@ -102,6 +103,7 @@ class BookDialog(QDialog):
                 inp.setClearButtonEnabled(True)
                 inp.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
             inp.setAccessibleName(name)
+            caption.setBuddy(inp)
             cell.addWidget(inp)
             grid.addLayout(cell, row, col)
             self.fields[key] = inp
@@ -185,6 +187,11 @@ class BookDialog(QDialog):
                               (tx('Etiketler', 'Tags'), tag_row), (tx('Format', 'Format'), self.format),
                               (tx('Toplam sayfa', 'Total pages'), self.pages), (tx('Puanım', 'My rating'), self.rating)]:
             extra.addRow(title, widget)
+            target = self.tags if widget is tag_row else widget
+            target.setAccessibleName(title)
+            caption = extra.labelForField(widget)
+            if isinstance(caption, QLabel):
+                caption.setBuddy(target)
         info_l.addWidget(self.optional_panel)
         status_panel = QFrame()
         status_panel.setObjectName('formSection')
@@ -205,6 +212,8 @@ class BookDialog(QDialog):
         form = _flexible_form(QFormLayout())
         form.addRow(text('reading_status').capitalize(), self.status)
         form.addRow(text('stock_status').capitalize(), self.stock)
+        self.status.setAccessibleName(text('reading_status').capitalize())
+        self.stock.setAccessibleName(text('stock_status').capitalize())
         status_l.addLayout(form)
         self.loan_person = QLineEdit(loan_of(self.book)['person'])
         self.loan_date = DateInput(loan_of(self.book)['date'], parent.theme)
@@ -215,6 +224,10 @@ class BookDialog(QDialog):
         loan_form.addRow(tx('Kişi', 'Person'), self.loan_person)
         loan_form.addRow(tx('Ödünç tarihi', 'Loan date'), self.loan_date)
         loan_form.addRow(tx('İade tarihi', 'Due date'), self.loan_due)
+        for control in (self.loan_person, self.loan_date, self.loan_due):
+            caption = loan_form.labelForField(control)
+            if isinstance(caption, QLabel):
+                control.setAccessibleName(caption.text())
         status_l.addWidget(self.loan_panel)
         self.stock.currentIndexChanged.connect(lambda: self.loan_panel.setVisible(self.stock.currentData() in LOAN_STATES))
         self.loan_panel.setVisible(initial_stock in LOAN_STATES)

@@ -5,7 +5,7 @@ from PySide6.QtWidgets import (QWidget, QFrame, QVBoxLayout, QHBoxLayout, QGridL
     QLineEdit, QScrollArea, QLabel, QTableWidget, QHeaderView, QAbstractItemView,
     QStackedWidget, QSizePolicy, QLayout, QComboBox)
 from theme import ROOT
-from modern_ui import tx, text, label, button, combo, set_combo, ui_icon, with_icon, divider
+from modern_ui import tx, text, label, button, combo, set_combo, ui_icon, with_icon, divider, ElidedLabel
 from book_card import GRID_GAP
 from refinement_widgets import LibraryTable, CollectionDropButton
 from translations import get_language
@@ -151,8 +151,7 @@ def build_header(self, ml):
     top.setSpacing(16)
     title_area = QVBoxLayout()
     title_area.setSpacing(3)
-    self.heading = label('', 'heading')
-    self.heading.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+    self.heading = ElidedLabel('', 'heading')
     title_area.addWidget(self.heading)
     stats = QHBoxLayout()
     stats.setContentsMargins(0, 0, 0, 0)

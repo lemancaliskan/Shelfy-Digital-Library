@@ -37,6 +37,7 @@ def install_text_context_menus(app):
         return existing
 
     from PySide6.QtCore import QObject, QEvent
+    from PySide6.QtGui import QFont
     from PySide6.QtWidgets import QLineEdit, QTextEdit, QPlainTextEdit, QMenu
 
     class TextMenuFilter(QObject):
@@ -56,6 +57,15 @@ def install_text_context_menus(app):
                                 or isinstance(parent.parentWidget(), (QTextEdit, QPlainTextEdit)))
             if not (is_line or is_multiline):
                 return False
+            # Some Qt menu internals derive shortcut fonts from pointSizeF().
+            # Pixel-sized fonts report -1 for that property. Keep the menu's
+            # family/weight but provide a positive point size when necessary.
+            font = QFont(watched.font())
+            if font.pointSizeF() <= 0:
+                pixels = font.pixelSize()
+                dpi = max(1, watched.logicalDpiY())
+                font.setPointSizeF(max(1.0, pixels * 72.0 / dpi) if pixels > 0 else 9.75)
+                watched.setFont(font)
             code = get_language()
             changed = False
             for action in watched.actions():

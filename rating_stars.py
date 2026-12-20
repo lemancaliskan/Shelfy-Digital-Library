@@ -63,7 +63,7 @@ class StarRating(QWidget):
         layout.setSpacing(2)
         for number in range(1, 6):
             star = button('', lambda checked=False, n=number: self.set_value(n),
-                          'ratingStar', txf('{0} yıldız', '{0} stars', number))
+                          'ratingStar', tx('1 yıldız', '1 star') if number == 1 else txf('{0} yıldız', '{0} stars', number))
             star.setCheckable(True)
             star.setAutoDefault(False)
             star.setFixedSize(30, 32)

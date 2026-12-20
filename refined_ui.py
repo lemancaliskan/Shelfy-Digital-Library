@@ -7,7 +7,7 @@ from datetime import date
 from PySide6.QtWidgets import QApplication, QFileDialog
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QListWidget, QListWidgetItem,
                                QPlainTextEdit, QLineEdit, QAbstractItemView, QWidget, QSplitter)
-from modern_ui import txf, tx, text, label, button, combo, divider, confirm_delete
+from modern_ui import txf, tx, text, label, button, combo, divider, confirm_delete, resize_dialog
 from library_features import journal_entries, search_key
 from library_tools import journal_rows, journal_text
 
@@ -190,7 +190,7 @@ class DeletedBooksDialog(QDialog):
         super().__init__(app)
         self.app = app
         self.setWindowTitle(tx('Silinen kitaplar', 'Deleted books'))
-        self.resize(580, 460)
+        resize_dialog(self, 580, 460)
         root = QVBoxLayout(self)
         root.setContentsMargins(22, 20, 22, 18)
         root.addWidget(label(self.windowTitle(), 'dialogTitle'))

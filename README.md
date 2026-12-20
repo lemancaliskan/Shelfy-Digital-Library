@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <strong>v3.6.3 · Library Intelligence</strong><br />
+  <strong>v3.7.0 · Final Refinement (release candidate)</strong><br />
   Python 3.11 (recommended) · PySide6 / Qt · MIT License
 </p>
 
@@ -39,7 +39,11 @@ Shelfy is designed for readers who want to manage a personal book collection wit
 
 Originally developed as a personal library organizer, Shelfy has evolved through multiple development milestones into a more comprehensive library and reading management application. The current PySide6 implementation brings together the improvements made throughout the 3.x development series.
 
-Your library stays on your device. No account, subscription, API key, or cloud service is required for core functionality. The interface is available in English and Turkish, with light, dark, and system theme options.
+Your library stays on your device. No account, subscription, API key, or cloud service is required for core functionality. The interface offers 12 languages and light, dark, and system theme options.
+
+**Interface languages:** Türkçe · English · Български · Русский · 한국어 · 日本語 · Español · Português (Brasil) · Italiano · Deutsch · Français · 简体中文.
+
+Translations are stored locally. The additional language catalogs were prepared with AI assistance; native-speaker review and community feedback are welcome.
 
 ## Features
 
@@ -52,8 +56,9 @@ Your library stays on your device. No account, subscription, API key, or cloud s
 | **Search & data entry** | Local quick search (`Ctrl+K`), author and series suggestions, tag reuse, ISBN normalization, and similar-book creation. |
 | **Ownership & loans** | Wishlist, ownership status, borrowed and loaned books, due dates, and overdue filtering. |
 | **Library maintenance** | Duplicate and metadata checks, reading-progress consistency checks, and confirmed bulk metadata editing. |
+| **Local discovery** | Reading recommendations, similar books, series-order analysis, earlier unread books, reading profile and smart-collection suggestions. |
 | **Data protection** | CSV import/export, local ZIP backup and restore, automatic backups, deleted-book recovery, and safe unused-cover cleanup. |
-| **Personalization** | Light/dark/system themes, English/Turkish localization, configurable card size and detail level, customizable table columns, and startup-page preference. |
+| **Personalization** | Light/dark/system themes, 12-language localization, configurable card size and detail level, customizable table columns, and startup-page preference. |
 
 ## Screenshots
 
@@ -61,7 +66,7 @@ All screenshots showcase Shelfy v3.6.3 using a fictional, AI-assisted demonstrat
 
 AI-assisted demonstration content is used for documentation only. Shelfy's core functionality does not depend on AI services, external APIs, or an internet connection.
 
-The screenshots showcase both supported interface languages (English and Turkish), as well as light and dark themes.
+The screenshots showcase the English and Turkish interfaces, as well as light and dark themes.
 
 ### Library browsing
 
@@ -79,7 +84,7 @@ Switch between detailed book cards, a customizable metadata table and a paginate
 
 ### Reading space
 
-Continue current reads, manage an ordered reading queue and follow an optional yearly reading goal. The Turkish interface below also illustrates Shelfy's bilingual support.
+Continue current reads, manage an ordered reading queue and follow an optional yearly reading goal. The Turkish interface below also illustrates Shelfy's multilingual interface.
 
 <p align="center">
   <img src="https://github.com/user-attachments/assets/383586e1-78e6-404d-a5f4-841c9adda472" alt="Turkish reading space with two current reads, a five-book reading queue and yearly goal progress" width="100%" />
@@ -131,13 +136,35 @@ Shelfy's current edition is the result of successive improvements to its desktop
 
 Across these milestones, automated regression tests were expanded to cover library data, reading workflows, recovery, organization, and interface behavior. The current project also includes a GitHub Actions workflow for Windows and Ubuntu.
 
-### Latest milestone: v3.6.3 — Library Intelligence
+### v3.6.3 — Library Intelligence
 
 - **Library intelligence:** consistency checks, safe metadata merges, improved book-entry suggestions and reusable metadata.
 - **Reading workflow:** a dedicated reading space, ordered and paginated reading queue, local quick search, and consistent completion indicators even when page counts are unknown.
 - **Library views:** grouped and paginated bookshelf browsing, improved table sizing and selection, and refined book-card and detail layouts.
 - **Personal journal:** pinned notes, favorite quotes, export tools, translator and edition metadata, and expanded reading summaries.
 - **Interface & quality:** unified summary styling, compact recent-book sections, improved dialog spacing, scrollbar refinements, and automated regression coverage.
+
+### v3.7.0 — Final Refinement
+
+This validation candidate retains the existing library features, 12 languages and interface design while improving data protection, performance, discovery and accessibility.
+
+- Bounded search normalization cache, cheaper filtered searches, and early termination for capped quick-search results.
+- Reduced unnecessary copies of the library snapshot and repeated Qt filter-control updates.
+- Atomic, flushed publication of recovery snapshots, ZIP archives, cover files and CSV exports; corrupted same-day automatic archives no longer prevent a replacement backup.
+- Locale-aware book counts, numeric grouping and date display in reading and loan controls, with unchanged ISO date storage.
+- Additional fault-injection, large-library, localization and Qt navigation regression tests.
+
+**Phase 3 — UI/UX refinement:** preserves the established card design and bounded card pool. Long library headings and reading-home labels retain their full text while eliding to the available width. Large dialogs use the parent monitor's available geometry; smart-collection forms constrain long metadata suggestions. Normal window geometry is recovered when a monitor is disconnected or the saved window extends outside its usable area. Escape operates on the visible library/organization page and leaves filters intact when exiting selection. Native context menus use positive point-based font sizes; the Windows font-warning regression remains subject to native validation.
+
+**Phase 2/2.1 — Performance:** reusable 48-card grid, shared cover cache, lower snapshot-copy overhead and startup reuse of the validated data manager. Grid/table and shelf page limits are unchanged.
+
+**Phase 4 — Library intelligence:** optional local discovery, deterministic recommendations, similar books, catalog-gap and reading-profile analysis, collection suggestions and review-only duplicate/ISBN checks.
+
+**Phase 5 — Localization & accessibility:** structural catalog auditing across the existing 12 languages, locale-aware display, keyboard navigation, form labels, chart descriptions and selection/focus contrast.
+
+**Phase 6 — Release validation:** strict automated gate, portable backup/restore tests with real synthetic PNGs, expanded discovery benchmarks and a manual release checklist. See [CHANGELOG](CHANGELOG.md) and [RELEASE_VALIDATION](RELEASE_VALIDATION.md).
+
+Windows and Linux CI, native-language review, real-device accessibility and performance checks are required before treating the candidate as fully verified. Screenshots are from v3.6.3 and remain representative of the retained design.
 
 ## Getting started
 
@@ -221,6 +248,9 @@ Shelfy-Digital-Library/
 ├── .github/workflows/       # Automated tests
 ├── assets/                 # Logos and interface icons
 ├── tests/                  # Unit and UI regression tests
+├── benchmarks/             # Offline synthetic-library benchmark
+├── i18n/                   # Local translation catalogs
+├── atomic_io.py            # Durable local file replacement
 ├── main.py                 # Application launcher
 ├── Shelfy.pyw              # Windows GUI entry point
 ├── shelfy_app.py           # Main window and navigation
@@ -234,7 +264,7 @@ Shelfy-Digital-Library/
 ├── reading_features.py     # Reading progress and history
 ├── book_details.py         # Book details dialog
 ├── theme.py                # Theme and widget styling
-├── translations.py         # English and Turkish text
+├── translations.py         # Local interface translation engine
 └── requirements.txt        # Python dependencies
 ```
 
@@ -253,6 +283,21 @@ QT_QPA_PLATFORM=offscreen ./.venv/Scripts/python.exe -m unittest discover -s tes
 ```bash
 QT_QPA_PLATFORM=offscreen .venv/bin/python -m unittest discover -s tests -v
 ```
+
+### Release validation
+
+Run from the project root using the installed project virtual environment. The gate rejects missing or mismatched Qt dependencies, catalog errors, fewer than 230 tests, test failures, and skipped tests. It uses temporary fixtures, not your live library. The gate alone does not certify a release.
+
+```bash
+# Windows (Git Bash)
+./.venv/Scripts/python.exe -m pip check
+QT_QPA_PLATFORM=offscreen ./.venv/Scripts/python.exe -X faulthandler release_validate.py
+unset QT_QPA_PLATFORM
+./.venv/Scripts/python.exe benchmarks/benchmark_gui.py --books 1000 10000 --repeats 5 --intelligence
+./.venv/Scripts/python.exe benchmarks/benchmark_gui.py --books 1000 --stress-cycles 100
+```
+
+On Linux use `.venv/bin/python` in place of `./.venv/Scripts/python.exe` and an available desktop Qt platform for GUI benchmarks. See [release checklist](RELEASE_VALIDATION.md) for manual checks, migration and publication conditions. Windows EXE/installer packaging is not part of this candidate.
 
 ## Project history
 

@@ -1,7 +1,8 @@
 """Cover rendering and responsive library cards."""
 from pathlib import Path
 import hashlib
-from PySide6.QtCore import Qt, QSize, QRectF, QVariantAnimation, QEasingCurve
+import stat as stat_module
+from PySide6.QtCore import Qt, QSize, QRectF, QVariantAnimation, QEasingCurve, QSignalBlocker
 from PySide6.QtGui import QColor, QFont, QIcon, QImageReader, QPainter, QPen, QPixmap, QPainterPath, QPixmapCache
 from PySide6.QtWidgets import QCheckBox, QWidget, QFrame, QVBoxLayout, QHBoxLayout, QGraphicsDropShadowEffect
 from assets_manager import ACCENT_COLOR
@@ -20,24 +21,33 @@ STATUS_COLORS = {
 }
 
 
-def cover_pixmap(book, size, theme):
-    """Preserve original aspect ratio; generate a designed cover only if absent."""
+def cover_revision(book):
     path = book.get('cover') or ''
     local = bool(path and path != 'default' and not str(path).startswith(('http://', 'https://')))
     try:
         stat = Path(path).stat() if local else None
     except OSError:
         stat = None
-    fingerprint = (path, stat.st_mtime_ns if stat else None, stat.st_size if stat else None,
-                   size.width(), size.height(), theme, book.get('title'), book.get('author'))
-    key = 'shelfy-cover-' + hashlib.sha256(repr(fingerprint).encode('utf-8')).hexdigest()
+    return (path, stat.st_mtime_ns if stat else None, stat.st_size if stat else None,
+            stat.st_ctime_ns if stat else None, bool(stat and stat_module.S_ISREG(stat.st_mode)))
+
+
+def cover_pixmap(book, size, theme, *, revision=None):
+    """Cache decoded real covers by file revision; placeholders by metadata."""
+    revision = cover_revision(book) if revision is None else revision
+    path = revision[0]
+    fingerprint = (*revision, size.width(), size.height())
+    image_key = 'shelfy-image-' + hashlib.sha256(repr(fingerprint).encode('utf-8')).hexdigest()
+    key = 'shelfy-cover-' + hashlib.sha256(repr((*fingerprint, theme, book.get('title'), book.get('author'))).encode('utf-8')).hexdigest()
     cached = QPixmap()
+    if revision[-1] and QPixmapCache.find(image_key, cached) and not cached.isNull():
+        return cached
     if QPixmapCache.find(key, cached) and not cached.isNull():
         return cached
     target = QPixmap(size)
     target.fill(Qt.transparent)
     image = None
-    if local and stat is not None and Path(path).is_file():
+    if revision[-1]:
         reader = QImageReader(str(path))
         reader.setAutoTransform(True)
         original = reader.size()
@@ -104,7 +114,7 @@ def cover_pixmap(book, size, theme):
             )
             painter.drawLine(int(w*.38), int(h*.17), int(w*.62), int(h*.17))
     painter.end()
-    QPixmapCache.insert(key, target)
+    QPixmapCache.insert(image_key if image is not None and not image.isNull() else key, target)
     return target
 
 
@@ -121,7 +131,7 @@ def card_rows(books):
 
 class BookCard(QWidget):
     """Responsive cover-first card; fixed slot keeps neighbours stable on hover."""
-    def __init__(self, book, theme, open_book, quick_menu=None, parent=None, selection_callback=None, selected=False, mode="standard", animations=True, series_context=False, reserved_rows=None):
+    def __init__(self, book, theme, open_book, quick_menu=None, parent=None, selection_callback=None, selected=False, mode="standard", animations=True, series_context=False, reserved_rows=None, initial_width=CARD_WIDTH):
         super().__init__(parent)
         self.book = book
         self.series_context = series_context
@@ -138,6 +148,7 @@ class BookCard(QWidget):
         self._hovered = False
         self._lift_amount = 0.0
         self._width = 0
+        self._cover_state = None
         self._effect = QGraphicsDropShadowEffect(self.card)
         self._effect.setOffset(0, 1)
         self._effect.setBlurRadius(12)
@@ -154,12 +165,12 @@ class BookCard(QWidget):
         self.card_layout = lay
         self.cover = button(
             '',
-            lambda: self.open_or_select(open_book, book),
+            lambda: self.open_or_select(open_book, self.book),
             'coverButton',
             tx('Kitabı seç', 'Select book') if selection_callback is not None else tx('Kitap detaylarını aç', 'Open book details')
         )
         lay.addWidget(self.cover)
-        self.title = button('', lambda: self.open_or_select(open_book, book), 'bookTitleButton', book.get('title') or text('no_title'))
+        self.title = button('', lambda: self.open_or_select(open_book, self.book), 'bookTitleButton', book.get('title') or text('no_title'))
         lay.addWidget(self.title)
         self.author = label('', 'muted')
         self.author.setToolTip(book.get('author', ''))
@@ -177,16 +188,7 @@ class BookCard(QWidget):
         self.update_reading_display()
         # Reserve only optional rows present somewhere on this page. Retain
         # their size at their natural position, not as a large footer gap.
-        rating, fmt, progress = self.reserved_rows
-        for widget, reserve in (
-            (self.rating_label, rating and mode != 'minimal'),
-            (self.format_label, fmt and mode == 'detailed'),
-            (self.progress_caption, progress and mode == 'detailed'),
-            (self.progress_bar, progress and mode == 'detailed'),
-        ):
-            policy = widget.sizePolicy()
-            policy.setRetainSizeWhenHidden(bool(reserve))
-            widget.setSizePolicy(policy)
+        self._reserve_optional_rows()
         row = QHBoxLayout()
         row.setSpacing(3)
         status = book.get('reading_status', 'unread')
@@ -203,7 +205,7 @@ class BookCard(QWidget):
             self.select_check.setFixedHeight(24)
             self.select_check.setAccessibleName(tx('Kitabı seç', 'Select book'))
             self.select_check.setChecked(selected)
-            self.select_check.toggled.connect(lambda checked: selection_callback(book['id'], checked))
+            self.select_check.toggled.connect(lambda checked: selection_callback(self.book['id'], checked))
             row.addWidget(self.select_check)
         if quick_menu and selection_callback is None:
             more = with_icon(
@@ -214,7 +216,7 @@ class BookCard(QWidget):
             )
             self.more = more
             more.setFixedSize(28, 24)
-            more.clicked.connect(lambda: quick_menu(book, more))
+            more.clicked.connect(lambda: quick_menu(self.book, more))
             row.addWidget(more)
         if mode != 'minimal' or quick_menu or selection_callback is not None:
             lay.addSpacing(4)
@@ -224,7 +226,86 @@ class BookCard(QWidget):
             self.author.hide()
             self.status_tag.hide()
         self.cover.setAccessibleName(str(book.get('title') or text('no_title')))
-        self.set_card_width(CARD_WIDTH)
+        self.set_card_width(initial_width)
+
+    def _reserve_optional_rows(self):
+        rating, fmt, progress = self.reserved_rows
+        for widget, reserve in (
+            (self.rating_label, rating and self.mode != 'minimal'),
+            (self.format_label, fmt and self.mode == 'detailed'),
+            (self.progress_caption, progress and self.mode == 'detailed'),
+            (self.progress_bar, progress and self.mode == 'detailed'),
+        ):
+            policy = widget.sizePolicy()
+            policy.setRetainSizeWhenHidden(bool(reserve))
+            widget.setSizePolicy(policy)
+
+    def bind_book(self, book, reserved_rows, selected=False):
+        """Reuse a slot without reconnecting signals or retaining old book IDs.
+
+        The caller recreates the slot when its structural preferences change.
+        """
+        changed = self.book != book
+        previous_status = self.book.get('reading_status', 'unread')
+        rating_changed = rating_of(self.book) != rating_of(book)
+        reading_changed = (self.book.get('reading') != book.get('reading') or
+                           previous_status != book.get('reading_status', 'unread'))
+        rows_changed = self.reserved_rows != reserved_rows
+        if self.book.get('id') != book.get('id'):
+            # A press/drag/focus from the previous record must not act on the next.
+            for widget in (self.cover, self.title, self.more, getattr(self, 'select_check', None)):
+                if widget is not None:
+                    widget.setDown(False)
+                    widget.clearFocus()
+            if hasattr(self, '_drag_filter'):
+                self._drag_filter.origin = None
+            if self._hovered or self._lift_amount or self._effect.isEnabled():
+                self._anim.stop()
+                self._hovered = False
+                self._lift(0.0)
+                self._effect.setEnabled(False)
+                self.card.setStyleSheet('')
+        self.book = book
+        if self.selection_callback is not None:
+            with QSignalBlocker(self.select_check):
+                self.select_check.setChecked(selected)
+        if changed:
+            self.author.setToolTip(str(book.get('author') or ''))
+            self.cover.setAccessibleName(str(book.get('title') or text('no_title')))
+            if rating_changed:
+                self.update_rating()
+            if reading_changed:
+                self.update_reading_display()
+            status = book.get('reading_status', 'unread')
+            colors = STATUS_COLORS[self.theme]
+            status = status if status in colors else 'unread'
+            if status != previous_status:
+                self.status_tag.setText('●  '+text(status))
+                self.status_tag.setStyleSheet(f'color:{colors[status]}; background:transparent; font-size:11px;')
+        if rows_changed:
+            self.reserved_rows = reserved_rows
+            self._reserve_optional_rows()
+        # Check file revisions even when metadata is unchanged (external cover edit).
+        self._update_cover()
+        if changed:
+            self._fit_title_author()
+        if changed or rows_changed:
+            self._fit_height()
+
+    def park(self):
+        self.hide()
+        if hasattr(self, '_drag_filter'):
+            self._drag_filter.origin = None
+        for widget in (self.cover, self.title, self.more, getattr(self, 'select_check', None)):
+            if widget is not None:
+                widget.setDown(False)
+                widget.clearFocus()
+        if self._hovered or self._lift_amount or self._effect.isEnabled():
+            self._anim.stop()
+            self._hovered = False
+            self._lift(0.0)
+            self._effect.setEnabled(False)
+            self.card.setStyleSheet('')
 
     def open_or_select(self, callback, book):
         if self.selection_callback is not None:
@@ -307,15 +388,30 @@ class BookCard(QWidget):
         if self.selection_callback is not None:
             self.select_check.setFixedHeight(footer_height)
         size = QSize(cover_w, cover_h)
-        self.cover.setIcon(QIcon(cover_pixmap(self.book, size, self.theme)))
         self.cover.setIconSize(size)
         self.cover.setFixedHeight(cover_h+2)
+        self._update_cover()
+        self._fit_title_author()
+        self._fit_height()
+
+    def _update_cover(self):
+        size = self.cover.iconSize()
+        revision = cover_revision(self.book)
+        state = (revision, size.width(), size.height(), self.theme,
+                 self.book.get('title'), self.book.get('author'))
+        if state != self._cover_state:
+            self.cover.setIcon(QIcon(cover_pixmap(self.book, size, self.theme, revision=revision)))
+            self._cover_state = state
+
+    def _fit_title_author(self):
+        width = self._width
         full = str(self.book.get('title') or text('no_title'))
         if self.series_context:
             from organization import series_number
             if series_number(self.book):
                 full = f'#{series_number(self.book)} · {full}'
         self.title.setToolTip(full)
+        self.title.setAccessibleName(full)
         self.title.ensurePolished()
         fm = self.title.fontMetrics()
         limit = width-26
@@ -332,6 +428,8 @@ class BookCard(QWidget):
             Qt.ElideRight,
             limit
         ))
+    def _fit_height(self):
+        width = self._width
         # Derive the height from the actual layout, including optional rows,
         # spacing and margins. No expanding spacer between content and footer.
         self.card_layout.invalidate()

@@ -2,10 +2,12 @@
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, QTabWidget,
     QWidget, QTreeWidget, QTreeWidgetItem, QComboBox, QAbstractItemView)
-from modern_ui import txf, tx, label, button, combo, confirm_delete, localized_notice
+from modern_ui import txf, tx, label, button, combo, confirm_delete, localized_notice, resize_dialog
 from library_health import audit_library, metadata_values
 
 ISSUES = {
+    'invalid_isbn': ('Geçersiz ISBN', 'Invalid ISBN'),
+    'variant_title': ('Benzer kitap adları', 'Similar book titles'),
     'reading_progress': ('Okuma durumu / ilerleme tutarsızlığı', 'Reading status / progress mismatch'),
     'cover': ('Kapak eksik', 'Missing cover'), 'author_missing': ('Yazar eksik', 'Missing author'),
     'number_missing': ('Seri sırası eksik', 'Missing series number'), 'series_missing': ('Seri adı eksik', 'Missing series name'),
@@ -24,7 +26,7 @@ class LibraryHealthDialog(QDialog):
         super().__init__(app)
         self.app = app
         self.setWindowTitle(tx('Kütüphane kontrolü', 'Library review'))
-        self.resize(740, 560)
+        resize_dialog(self, 740, 560)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 18, 20, 16)
         layout.addWidget(label(self.windowTitle(), 'dialogTitle'))
@@ -40,6 +42,8 @@ class LibraryHealthDialog(QDialog):
         self.kind = combo([(tx('Tümü', 'All'), '')] + [(tx(*names), key) for key, names in ISSUES.items()])
         col.addWidget(self.kind)
         self.tree = QTreeWidget(report)
+        self.tree.setAccessibleName(tx("Kontrol sonuçları", "Review results"))
+        self.kind.setAccessibleName(tx("Kütüphane kontrolü", "Library review"))
         self.tree.setHeaderLabels([tx('Kontrol / kitap', 'Check / book'), tx('Ayrıntı', 'Details')])
         self.tree.setAlternatingRowColors(True)
         self.tree.setColumnWidth(0, 310)

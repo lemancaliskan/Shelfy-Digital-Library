@@ -3,8 +3,8 @@ from datetime import date
 from PySide6.QtCore import Qt, QSize, QRect, QEvent, QTimer
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (QWidget,QVBoxLayout,QHBoxLayout,QGridLayout,QScrollArea,QDialog,QLineEdit,QListWidget,QListWidgetItem,QLabel,QFrame,QCheckBox,QSizePolicy,QLayout,QAbstractItemView,QPushButton,QSpacerItem)
-from translations import get_language, format_book_count
-from modern_ui import txf, tx,text,label,button,combo,set_combo,divider,themed_scroll,with_icon,ui_icon
+from translations import format_book_count, format_ui_integer
+from modern_ui import txf, tx,text,label,button,combo,set_combo,divider,themed_scroll,with_icon,ui_icon, ElidedLabel, resize_dialog
 from book_card import cover_pixmap
 from reading_ui import progress_bar
 from reading_features import progress_of, insights
@@ -21,22 +21,10 @@ def clear_layout(layout):
             clear_layout(item.layout()); item.layout().deleteLater()
 
 
-class HomeText(QLabel):
-    """One readable line, with the original text available in its tooltip."""
+class HomeText(ElidedLabel):
     def __init__(self, value, role, parent=None):
-        super().__init__(parent)
-        self.full_text = str(value or '')
-        self.setObjectName(role)
-        self.setTextFormat(Qt.PlainText)
-        self.setToolTip(self.full_text)
-        self.setAccessibleName(self.full_text)
+        super().__init__(value, role, parent)
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-        self.setText(self.full_text)
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        self.setText(self.fontMetrics().elidedText(self.full_text, Qt.ElideRight,
-                                                  max(0, self.contentsRect().width())))
 
 
 class HomeBookTile(QFrame):
@@ -133,7 +121,7 @@ class HomeMetricButton(QPushButton):
 
 def metric_button(app, key, caption, count, parent):
     # Parent before polishing so the application stylesheet and font apply.
-    tile = HomeMetricButton(format_book_count(count) if key == 'all' and get_language() not in ('TR', 'EN') else f'{count} {caption}', parent)
+    tile = HomeMetricButton(format_book_count(count) if key == 'all' else f'{format_ui_integer(count)} {caption}', parent)
     tile.setObjectName('headerMetric')
     tile.setCursor(Qt.PointingHandCursor)
     tile.setToolTip(caption)
@@ -262,7 +250,11 @@ class ReadingHome(QWidget):
         root.setContentsMargins(24, 20, 24, 14)
         root.setSpacing(8)
         self.heading = label('', 'heading')
-        root.addWidget(self.heading)
+        header = QHBoxLayout()
+        header.addWidget(self.heading, 1)
+        self.intelligence_btn = button(tx('Kütüphane keşfi', 'Library intelligence'), lambda: self.app.open_intelligence(), 'quiet')
+        header.addWidget(self.intelligence_btn)
+        root.addLayout(header)
         # The summary is outside the scrolling body and has its own height.
         self.summary = QFrame(self)
         self.summary.setObjectName('homeSummary')
@@ -410,6 +402,7 @@ class ReadingHome(QWidget):
 
     def refresh(self):
         self.heading.setText(tx('Okuma alanım', 'My reading space'))
+        self.intelligence_btn.setText(tx('Kütüphane keşfi', 'Library intelligence'))
         old_scroll = self.scroll.verticalScrollBar().value()
         self.grids = {}
         self.recent_grid = None
@@ -653,7 +646,7 @@ class ShelfView(QScrollArea):
                     h = QHBoxLayout(header); h.setContentsMargins(3,8,3,2); h.setSpacing(10)
                     title = label(caption,'shelfGroupTitle',True)
                     h.addWidget(title,1)
-                    h.addWidget(label(txf('{0} kitap', '{0} books', len(items)), 'muted'))
+                    h.addWidget(label(format_book_count(len(items)), 'muted'))
                     header.setMinimumHeight(h.sizeHint().height())
                     self.shelves.addWidget(header)
                 for start in range(0,len(items),self._cols):
@@ -720,7 +713,7 @@ class SearchDialog(QDialog):
         super().__init__(app)
         self.app=app; self.chosen=None; self.rows=[]
         self.setWindowTitle(tx('Hızlı arama','Quick search'))
-        self.resize(650,490)
+        resize_dialog(self, 650, 490)
         root=QVBoxLayout(self); root.setContentsMargins(22,20,22,18); root.setSpacing(12)
         root.addWidget(label(self.windowTitle(),'dialogTitle'))
         self.search=QLineEdit(self)
@@ -769,7 +762,7 @@ class QueueDialog(QDialog):
     """Build and reorder a queue without changing the library until Save."""
     def __init__(self,app):
         super().__init__(app); self.app=app
-        self.setWindowTitle(tx('Okuma kuyruğu','Reading queue')); self.resize(620,480)
+        self.setWindowTitle(tx('Okuma kuyruğu','Reading queue')); resize_dialog(self, 620, 480)
         root=QVBoxLayout(self); root.setContentsMargins(22,20,22,18); root.setSpacing(10)
         root.addWidget(label(self.windowTitle(),'dialogTitle'))
         self.all_books=app.db.get_books_for_display(); self.books=queue_books(self.all_books)
@@ -794,7 +787,7 @@ class QueueDialog(QDialog):
         for i,b in enumerate(self.books):
             item=QListWidgetItem(QIcon(cover_pixmap(b,QSize(28,42),self.app.theme)),f'{i+1}. {b.get("title", "")}\n{b.get("author", "")}')
             item.setSizeHint(QSize(0,56)); self.list.addItem(item)
-        self.count.setText(txf('{0} kitap', '{0} books', len(self.books)))
+        self.count.setText(format_book_count(len(self.books)))
         ids={b['id'] for b in self.books}; self.candidates.clear(); self.candidates.addItem(tx('Kitap seç…','Choose a book…'),None)
         for b in sorted(self.all_books,key=lambda b:str(b.get('title','')).casefold()):
             if b['id'] not in ids and b.get('reading_status')!='read':self.candidates.addItem(f'{b.get("title", "")} · {b.get("author", "")}',b['id'])

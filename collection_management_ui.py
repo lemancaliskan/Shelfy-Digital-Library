@@ -1,9 +1,9 @@
 """Collection management controls and reviewed CSV import."""
 from pathlib import Path
-from datetime import date
+from translations import format_ui_date
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, QLineEdit,
     QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QFileDialog)
-from modern_ui import txf, tx, text, label, button, combo, set_combo, dialog_footer, localized_notice, confirm_delete
+from modern_ui import txf, tx, text, label, button, combo, set_combo, dialog_footer, localized_notice, confirm_delete, resize_dialog
 from collection_features import OWNERSHIP, LOAN_STATES, ownership_of, loan_of, ownership_changes, returned_ownership, preview_catalog, export_catalog
 from date_input import DateInput
 from reading_features import FORMATS
@@ -20,8 +20,7 @@ def ownership_caption(state):
 def date_caption(value):
     if not value:
         return ''
-    parsed = date.fromisoformat(value)
-    return tx(f'{parsed.day:02d}.{parsed.month:02d}.{parsed.year:04d}', value)
+    return format_ui_date(value)
 
 
 def ownership_options():
@@ -111,7 +110,7 @@ class CatalogPreview(QDialog):
     def __init__(self, parent, accepted, issues):
         super().__init__(parent)
         self.setWindowTitle(tx('CSV içe aktarma', 'Import CSV'))
-        self.resize(730, 480)
+        resize_dialog(self, 730, 480)
         root = QVBoxLayout(self)
         root.setContentsMargins(22, 20, 22, 20)
         root.setSpacing(12)

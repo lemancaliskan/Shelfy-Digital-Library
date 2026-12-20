@@ -5,17 +5,17 @@ import uuid
 from collections import Counter
 from pathlib import Path
 from PySide6.QtCore import Qt, QSettings, QSize, QTimer, QLockFile, QLocale
-from PySide6.QtGui import QIcon, QShortcut, QKeySequence
+from PySide6.QtGui import QIcon, QShortcut, QKeySequence, QPixmapCache
 from PySide6.QtWidgets import QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLineEdit, QScrollArea, QLabel, QTableWidgetItem, QStackedWidget, QDialog, QCheckBox, QMenu, QToolTip, QFileDialog, QSpinBox, QInputDialog, QStatusBar
 from data_manager import JSONManager, filter_books, is_favorite, normalize, get_base_path
 from theme import ROOT, stylesheet, apply_palette
-from modern_ui import txf, tx, text, label, button, combo, set_combo, ui_icon, with_icon, themed_scroll, divider, dialog_footer, confirm_delete, localized_notice, exec_action_menu
+from modern_ui import txf, tx, text, label, button, combo, set_combo, ui_icon, with_icon, themed_scroll, divider, dialog_footer, confirm_delete, localized_notice, exec_action_menu, fit_normal_window
 from book_card import BookCard, cover_pixmap, GRID_GAP, card_rows
 from reading_ui import ReadingInsights, CARD_SIZES, CARD_MODES
 from reading_features import progress_of, resets_progress
 from book_dialog import BookDialog
 from library_view import build_sidebar, build_main_area, loan_tabs
-from translations import set_language, get_language, LANGUAGE_CODES, format_book_count, locale_name
+from translations import set_language, get_language, LANGUAGE_CODES, format_book_count, locale_name, format_ui_integer
 
 from library_features import APP_VERSION, canonical
 from book_details import BookDetails
@@ -34,11 +34,14 @@ from library_navigation_ui import ReadingHome, SearchDialog, QueueDialog
 from library_tools import queue_books
 PAGE_SIZE = 48
 SHELF_PAGE_SIZE = 24
+PIXMAP_CACHE_KIB = 24 * 1024
 
 
 class App(QMainWindow):
-    def __init__(self):
+    def __init__(self, db=None):
         super().__init__()
+        # Bounded shared Qt cache: roughly two pages of medium cover pixmaps.
+        QPixmapCache.setCacheLimit(PIXMAP_CACHE_KIB)
         # Optional isolated preview, used only when explicitly requested.
         # The normal Windows preferences and startup flow stay unchanged.
         if os.environ.get('SHELFY_PREVIEW') == '1':
@@ -73,8 +76,8 @@ class App(QMainWindow):
         self.card_size = self.card_size if self.card_size in CARD_SIZES else 'medium'
         self.card_mode = self.settings.value('card_mode', 'standard')
         self.card_mode = self.card_mode if self.card_mode in CARD_MODES else 'standard'
-        self.db = JSONManager()
-        self.db._load_data()
+        self.db = db if db is not None else JSONManager()
+        self.db.validate_storage()
         self.scope = ('all', '')
         self.query = ''
         self.filters = {key: '' for key, _ in filter_fields()}
@@ -216,6 +219,8 @@ class App(QMainWindow):
         self._shell.addWidget(root)
         self._shell.setCurrentWidget(root)
         self.cards = []
+        self._card_pool = []
+        self._card_context = None
         self.columns = 0
         self._filter_columns = 0
         self._building = False
@@ -303,6 +308,23 @@ class App(QMainWindow):
             self.refresh()
         else:
             self.select_scope(kind,value)
+
+    def open_intelligence(self, anchor=None):
+        from library_intelligence_ui import IntelligenceDialog
+        dialog = IntelligenceDialog(self, anchor)
+        try:
+            chosen = dialog.chosen if dialog.exec() else None
+        finally:
+            dialog.deleteLater()
+        if not chosen:
+            return
+        kind, value = chosen
+        if kind == 'book':
+            book = next((b for b in self.db.get_books_for_display() if b['id'] == value), None)
+            if book: self.open_book(book)
+        elif kind == 'collection':
+            # Open existing editable preview; nothing persists without Save.
+            self.smart_collection_dialog({'rules': value})
 
     def open_queue(self):
         dialog = QueueDialog(self)
@@ -420,8 +442,11 @@ class App(QMainWindow):
         if current in (self.collections_page, self.series_page):
             current.search.clear()
             current.set_mode('all')
-        else:
-            self.clear_filters()
+        elif current is self.library_page:
+            if self.selecting:
+                self.finish_selection()
+            else:
+                self.clear_filters()
 
     def clear_filters(self):
         self.selected_ids.clear()
@@ -575,8 +600,10 @@ class App(QMainWindow):
             self.empty_emblem.setPixmap(ui_icon('in_progress', self.theme).pixmap(QSize(42, 42)))
             tip(self.prev, tx('Önceki sayfa', 'Previous page'))
             tip(self.next, tx('Sonraki sayfa', 'Next page'))
-            for card in self.cards:
+            for card in self._card_pool:
                 card.update_preferences(self.theme)
+            if self._card_context is not None:
+                self._card_context = (self.theme, get_language(), *self._card_context[2:])
             self._building = False
             self.refresh(reuse_cards=True)
         finally:
@@ -737,10 +764,13 @@ class App(QMainWindow):
                 values = {str(b.get(key)) for b in books if b.get(key) and (key != 'subcategory' or not self.filters['category'] or b.get('category') == self.filters['category'])}
                 choices = [(v, v) for v in sorted(values, key=normalize)]
             choices = [(text('all'), '')] + choices
-            if [(w.itemText(i), w.itemData(i)) for i in range(w.count())] != choices:
+            # Each combo is rebuilt by this method; compare Python snapshots
+            # instead of crossing the Qt boundary for every item on each search.
+            if getattr(w, '_shelfy_filter_choices', None) != choices:
                 w.clear()
                 for n, v in choices:
                     w.addItem(n, v)
+                w._shelfy_filter_choices = choices
             if w.findData(self.filters[key]) < 0:
                 self.filters[key] = ''
             set_combo(w, self.filters[key])
@@ -762,7 +792,7 @@ class App(QMainWindow):
             caption = self.metric_captions[k]
             if k == 'all' and get_language() == 'EN' and count == 1:
                 caption = 'book'
-            l.setText(format_book_count(count) if k == 'all' and get_language() not in ('TR', 'EN') else f'{count} {caption}')
+            l.setText(format_book_count(count) if k == 'all' else f'{format_ui_integer(count)} {caption}')
             l.setAccessibleName(l.text())
             l.setChecked(self.scope == (k, ''))
             l.ensurePolished()
@@ -813,7 +843,7 @@ class App(QMainWindow):
         self.display_order = ordered
         self.shown = ordered[start: start+page_size]
         self.update_selection_panel()
-        self.count.setText(txf('{0} kitap', '{0} books', len(self.results)))
+        self.count.setText(format_book_count(len(self.results)))
         page_caption = txf('{0}–{1} / {2} kitap', '{0}–{1} / {2} books', start + 1, start + len(self.shown), n) if n else '0'
         multiple_pages = n > page_size
         self.page_info.setText(page_caption)
@@ -823,7 +853,7 @@ class App(QMainWindow):
             control.setVisible(multiple_pages)
         if not n:
             self.shelf_view.render([])
-            self.clear_cards()
+            self.park_cards()
             self.stack.setCurrentIndex(2)
             self.empty_title.setText(tx('İlk kitabını ekle', 'Add your first book') if not self.total else tx('Burada henüz kitap yok', 'No books here yet'))
             self.empty_text.setText(tx('Kütüphaneni kendi kitaplarınla oluştur.', 'Build your library with your own books.') if not self.total else (tx(
@@ -833,7 +863,7 @@ class App(QMainWindow):
             self.empty_btn.setText(text('add_book') if not self.total else tx('Tüm kitaplara dön', 'Back to all books'))
             return
         if self.view == 'shelf' and not self.selecting:
-            self.clear_cards()
+            self.park_cards()
             offset=self.shelf_view.verticalScrollBar().value()
             self.stack.setCurrentWidget(self.shelf_view)
             self.shelf_view.render(self.shown)
@@ -841,33 +871,12 @@ class App(QMainWindow):
             return
         if self.view == 'grid' or self.view == 'shelf':
             self.stack.setCurrentIndex(0)
-            if reuse_cards and not self.selecting and [c.book for c in self.cards] == self.shown and all(c.series_context == (self.scope[0] == 'series') for c in self.cards):
-                self.reflow()
-                return
             offset = self.scroll.verticalScrollBar().value()
-            self.clear_cards()
-            reserved_rows = card_rows(self.shown)
-            self.cards = [BookCard(
-                b,
-                self.theme,
-                self.open_book,
-                self.book_menu,
-                parent=self.grid_body,
-                selection_callback=self.set_selected if self.selecting else None,
-                selected=b['id'] in self.selected_ids,
-                mode=self.card_mode,
-                animations=self.animations,
-                series_context=self.scope[0] == 'series',
-                reserved_rows=reserved_rows
-            ) for b in self.shown]
-            for card in self.cards:
-                CardDrag(card, self)
-            self.columns = 0
-            self.reflow()
+            self.render_grid_cards()
             self.resize_timer.start()
             self.scroll.verticalScrollBar().setValue(offset if reuse_cards else 0)
         else:
-            self.clear_cards()
+            self.park_cards()
             offset = self.table.verticalScrollBar().value()
             selected = self.table.currentRow()
             self.stack.setCurrentIndex(1)
@@ -908,16 +917,65 @@ class App(QMainWindow):
                     self.table.selectRow(selected)
                 self.table.verticalScrollBar().setValue(offset)
 
-    def clear_cards(self):
-        while self.grid.count():
-            w = self.grid.takeAt(0).widget()
-            if w:
-                w.hide()
-                w.deleteLater()
+    def render_grid_cards(self):
+        # A bounded set of reusable slots; the active list remains the page order.
+        context = (self.theme, get_language(), self.card_mode, self.animations,
+                   self.selecting, self.scope[0] == 'series')
+        if self._card_context != context:
+            self.clear_cards()
+            self._card_context = context
+        reserved_rows = card_rows(self.shown)
+        _, width = self.grid_geometry()
+        was_enabled = self.grid_body.updatesEnabled()
+        if was_enabled:
+            self.grid_body.setUpdatesEnabled(False)
+        try:
+            old_count = len(self.cards)
+            count = len(self.shown)
+            for card in self.cards[count:]:
+                self.grid.removeWidget(card)
+                card.park()
+            for i, book in enumerate(self.shown):
+                selected = book['id'] in self.selected_ids
+                if i < len(self._card_pool):
+                    card = self._card_pool[i]
+                    card.bind_book(book, reserved_rows, selected)
+                else:
+                    card = BookCard(book, self.theme, self.open_book, self.book_menu,
+                                    parent=self.grid_body,
+                                    selection_callback=self.set_selected if self.selecting else None,
+                                    selected=selected, mode=self.card_mode,
+                                    animations=self.animations,
+                                    series_context=self.scope[0] == 'series',
+                                    reserved_rows=reserved_rows, initial_width=width)
+                    card._drag_filter = CardDrag(card, self)
+                    self._card_pool.append(card)
+            self.cards = self._card_pool[:count]
+            if old_count != count:
+                self.columns = 0
+            self.reflow()
+            for card in self.cards[old_count:]:
+                card.show()
+        finally:
+            if was_enabled:
+                self.grid_body.setUpdatesEnabled(True)
+
+    def park_cards(self):
+        """Detach inactive slots; keep at most one page for return/search reuse."""
+        for card in self.cards:
+            self.grid.removeWidget(card)
+            card.park()
         self.cards = []
         self.columns = 0
         self.card_width = 0
         self.grid_body.setMinimumHeight(0)
+
+    def clear_cards(self):
+        self.park_cards()
+        for card in self._card_pool:
+            card.deleteLater()
+        self._card_pool = []
+        self._card_context = None
 
     def reflow_filters(self):
         if self._building or not hasattr(self, 'filter_layout'):
@@ -941,21 +999,32 @@ class App(QMainWindow):
         self.reflow_filters()
         if not hasattr(self, 'grid') or not self.cards or (self.view != 'grid' and not (self.view == 'shelf' and self.selecting)):
             return
+        cols, width = self.grid_geometry()
+        # Width changes do not require removing/reinserting widgets if their
+        # grid positions remain the same. Optional rows can change at any width.
+        reposition = cols != self.columns
+        if width != self.card_width or reposition:
+            self.columns = cols
+            self.card_width = width
+            for w in self.cards:
+                w.set_card_width(width)
+        if reposition:
+            for w in self.cards:
+                self.grid.removeWidget(w)
+            for i, w in enumerate(self.cards):
+                self.grid.addWidget(w, i // cols, i % cols)
+        rows = (len(self.cards)+cols-1) // cols
+        height = sum(max(w.height() for w in self.cards[i:i+cols])
+                     for i in range(0, len(self.cards), cols)) + max(0, rows-1)*GRID_GAP
+        if self.grid_body.minimumHeight() != height:
+            self.grid_body.setMinimumHeight(height)
+
+    def grid_geometry(self):
         available = self.scroll.viewport().width()
         target = CARD_SIZES[self.card_size]
         cols = max(1, (available+GRID_GAP) // (target+16+GRID_GAP))
         width = max(target-20, min(target+25, (available-GRID_GAP*(cols-1)) // cols-16))
-        if cols == self.columns and width == self.card_width:
-            return
-        self.columns = cols
-        self.card_width = width
-        for w in self.cards:
-            self.grid.removeWidget(w)
-            w.set_card_width(width)
-        rows = (len(self.cards)+cols-1) // cols
-        self.grid_body.setMinimumHeight(rows*self.cards[0].height()+max(0, rows-1)*GRID_GAP)
-        for i, w in enumerate(self.cards):
-            self.grid.addWidget(w, i // cols, i % cols)
+        return cols, width
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -1057,6 +1126,7 @@ class App(QMainWindow):
             m.addAction(tx('Hızlı sayfa güncelle', 'Quick page update'), lambda: self.quick_progress(b))
         m.addAction(text('edit_book'), lambda: BookDialog(self, b).exec())
         m.addAction(tx('Benzer kitap ekle', 'Add similar book'), lambda: BookDialog(self, template=b).exec())
+        m.addAction(tx('Benzer kitaplar', 'Similar books'), lambda: self.open_intelligence(b))
         m.addAction(self.favorite_action_text(b), lambda: self.favorite(b))
         m.addAction(text('manage_lists'), lambda: self.manage_lists(b))
         if b.get('reading_status') != 'read':
@@ -1489,7 +1559,7 @@ def run():
         return 1
     db = JSONManager()
     try:
-        db._load_data()
+        db.validate_storage()
     except (ValueError, OSError) as error:
         if not confirm_delete(None, 'Shelfy', 'Kütüphane okunamadı. Yedek dosyası seçmek ister misin? / Library could not be read. Select a backup?\n' + str(error), 'Geri yükle / Restore'):
             return 1
@@ -1504,17 +1574,12 @@ def run():
         except Exception as restore_error:
             localized_notice(None, 'Shelfy', str(restore_error))
             return 1
-    window = App()
+    window = App(db=db)
     window.show()
     window.schedule_backup()
-    # Recover a window saved on a monitor that is no longer connected.
-    if not any(screen.availableGeometry().intersects(window.frameGeometry()) for screen in app.screens()):
-        screen = app.primaryScreen()
-        if screen:
-            window.showNormal()
-            area = screen.availableGeometry()
-            window.resize(min(1240, area.width()), min(820, area.height()))
-            window.move(area.topLeft())
+    # Recover normal windows after monitor removal or scaling changes, even
+    # when a small part of the old geometry still intersects a screen.
+    fit_normal_window(window)
     try:
         return app.exec()
     finally:

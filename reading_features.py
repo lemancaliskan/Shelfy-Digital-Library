@@ -10,7 +10,7 @@ MAX_PAGES = 1_000_000
 def normalize_date_input(value):
     """Convert a supported display format to ISO; preserve invalid input for validation."""
     value = value.strip()
-    for pattern in ('%Y-%m-%d', '%d.%m.%Y', '%d/%m/%Y'):
+    for pattern in ('%Y-%m-%d', '%d.%m.%Y', '%d/%m/%Y', '%Y/%m/%d'):
         try:
             return datetime.strptime(value, pattern).date().isoformat()
         except ValueError:

@@ -151,9 +151,73 @@ def translate_format(tr, en, *values):
     return translate(tr, en).format(*values)
 
 
+# Exact integer forms for the current UI locales; storage remains unchanged.
+_BOOK_FORMS = {
+    'TR': ('kitap', 'kitap'), 'EN': ('book', 'books'),
+    'BG': ('книга', 'книги'), 'RU': ('книга', 'книги', 'книг'),
+    'ES': ('libro', 'libros'), 'PT': ('livro', 'livros'),
+    'IT': ('libro', 'libri'), 'DE': ('Buch', 'Bücher'),
+    'FR': ('livre', 'livres'),
+}
+
+
+def _number_separators():
+    code = get_language()
+    group = {'TR':'.', 'DE':'.', 'IT':'.', 'PT':'.', 'ES':'.',
+             'FR':'\u202f', 'RU':'\u00a0', 'BG':'\u00a0'}.get(code, ',')
+    decimal = '.' if code in ('EN', 'KO', 'JA', 'ZH') else ','
+    return group, decimal
+
+
+def format_ui_integer(number):
+    """Group display-only integers without changing stored numeric values."""
+    return f'{number:,}'.replace(',', _number_separators()[0])
+
+
+def format_ui_decimal(number, places=1):
+    """Display a numeric value using the same locale conventions as counts."""
+    group, decimal = _number_separators()
+    return f'{number:,.{places}f}'.translate(str.maketrans({',': group, '.': decimal}))
+
+
 def format_book_count(count):
-    if _current_lang == 'TR':
-        return f'{count} kitap'
-    if _current_lang == 'EN':
-        return f'{count} book' if count == 1 else f'{count} books'
-    return translate_format('{0} kitap', '{0} books', count)
+    code = get_language()
+    display = format_ui_integer(count)
+    if code == 'KO':
+        return f'책 {display}권'
+    if code == 'JA':
+        return f'{display}冊'
+    if code == 'ZH':
+        return f'{display} 本书'
+    forms = _BOOK_FORMS[code]
+    if code == 'RU':
+        index = 0 if count % 10 == 1 and count % 100 != 11 else 1 if 2 <= count % 10 <= 4 and not 12 <= count % 100 <= 14 else 2
+    else:
+        index = 0 if count == 1 or (count == 0 and code == 'FR') else 1
+    return f'{display} {forms[index]}'
+
+
+# Numeric, four-digit-year dates avoid two-digit-year ambiguity. Keep the
+# existing English ISO convention and Turkish day/month/year convention.
+_DATE_FORMATS = {
+    'TR': ('%d.%m.%Y', 'GG.AA.YYYY'), 'EN': ('%Y-%m-%d', 'YYYY-MM-DD'),
+    'BG': ('%d.%m.%Y', 'ДД.ММ.ГГГГ'), 'RU': ('%d.%m.%Y', 'ДД.ММ.ГГГГ'),
+    'KO': ('%Y-%m-%d', 'YYYY-MM-DD'), 'JA': ('%Y/%m/%d', 'YYYY/MM/DD'),
+    'ES': ('%d/%m/%Y', 'DD/MM/AAAA'), 'PT': ('%d/%m/%Y', 'DD/MM/AAAA'),
+    'IT': ('%d/%m/%Y', 'GG/MM/AAAA'), 'DE': ('%d.%m.%Y', 'TT.MM.JJJJ'),
+    'FR': ('%d/%m/%Y', 'JJ/MM/AAAA'), 'ZH': ('%Y-%m-%d', 'YYYY-MM-DD'),
+}
+
+
+def date_placeholder():
+    return _DATE_FORMATS[get_language()][1]
+
+
+def format_ui_date(value):
+    from datetime import date
+    if not value:
+        return ''
+    parsed = date.fromisoformat(value)
+    # strftime %Y is not zero-padded consistently on every OS for early years.
+    pattern = _DATE_FORMATS[get_language()][0]
+    return pattern.replace('%Y', f'{parsed.year:04d}').replace('%m', f'{parsed.month:02d}').replace('%d', f'{parsed.day:02d}')

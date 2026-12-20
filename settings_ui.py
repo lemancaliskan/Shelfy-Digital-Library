@@ -93,7 +93,8 @@ class SettingsPage(QWidget):
 
         layout = self.add_tab('Hakkında', 'About')
         layout.addWidget(label('Shelfy Digital Library', 'dialogTitle'))
-        layout.addWidget(self.localized_label(f'Sürüm {APP_VERSION} · MIT', f'Version {APP_VERSION} · MIT', 'muted'))
+        self.version_label = label(txf('Sürüm {0} · MIT', 'Version {0} · MIT', APP_VERSION), 'muted')
+        layout.addWidget(self.version_label)
         layout.addWidget(self.localized_label('Ücretsiz, açık kaynaklı kişisel kütüphane.', 'A free, open-source personal library.', 'muted', True))
         layout.addWidget(button('GitHub', lambda: QDesktopServices.openUrl(QUrl('https://github.com/lemancaliskan/Shelfy-Digital-Library'))), 0, Qt.AlignLeft)
         layout.addWidget(divider())
@@ -101,7 +102,7 @@ class SettingsPage(QWidget):
         shortcuts = QFormLayout()
         shortcuts.setSpacing(8)
         for key, tr, en in [('Ctrl+N', 'Kitap ekle', 'Add book'), ('Ctrl+F', 'Ara', 'Search'),
-                            ('Ctrl+K','Hızlı arama','Quick search'), ('Ctrl+L', 'Koleksiyon oluştur', 'Create collection'), ('Esc', 'Filtreleri temizle', 'Clear filters')]:
+                            ('Ctrl+K','Hızlı arama','Quick search'), ('Ctrl+L', 'Koleksiyon oluştur', 'Create collection'), ('Alt+Down', 'Takvim aç', 'Open calendar'), ('Esc', 'Arama ve filtreleri temizle veya seçimden çık', 'Clear search and filters or exit selection')]:
             shortcuts.addRow(label(key, 'muted'), self.localized_label(tr, en))
         layout.addLayout(shortcuts)
         layout.addStretch(1)
@@ -168,6 +169,7 @@ class SettingsPage(QWidget):
                 widget.setItemText(widget.findData(value), tx(tr, en))
         for i in range(self.sort.count()):
             self.sort.setItemText(i, text(self.sort.itemData(i)))
+        self.version_label.setText(txf('Sürüm {0} · MIT', 'Version {0} · MIT', APP_VERSION))
         self.update_card_preview()
 
     def update_card_preview(self, *_):
